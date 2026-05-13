@@ -3,7 +3,7 @@
 // Open5e API: https://api.open5e.com/
 // SRD API: https://www.dnd5eapi.co/api/
 
-const OPEN5E_BASE_URL = 'https://api.open5e.com';
+const OPEN5E_BASE_URL = 'https://api.open5e.com/v1';
 const SRD_API_BASE_URL = 'https://www.dnd5eapi.co/api';
 
 /**
