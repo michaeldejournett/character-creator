@@ -876,9 +876,8 @@ export const generatePDF = async (
   weaponsData = []
 ) => {
   try {
-    const existingPdfBytes = await fetch('/docs/5E_CharacterSheet_Fillable.pdf').then((res) =>
-      res.arrayBuffer()
-    );
+    const templateUrl = `${import.meta.env.BASE_URL}docs/5E_CharacterSheet_Fillable.pdf`;
+    const existingPdfBytes = await fetch(templateUrl).then((res) => res.arrayBuffer());
     const pdfBytes = await fillCharacterSheetAndSave(
       character,
       currentAC,

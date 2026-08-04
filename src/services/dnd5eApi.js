@@ -12,7 +12,8 @@ const SRD_API_BASE_URL = 'https://www.dnd5eapi.co/api';
  */
 async function fetchFromOpen5e(endpoint) {
   try {
-    const response = await fetch(`${OPEN5E_BASE_URL}${endpoint}`);
+    const requestUrl = endpoint.startsWith('http') ? endpoint : `${OPEN5E_BASE_URL}${endpoint}`;
+    const response = await fetch(requestUrl);
     if (!response.ok) {
       throw new Error(`Open5e API request failed: ${response.status} ${response.statusText}`);
     }
@@ -50,13 +51,7 @@ async function fetchAllPagesOpen5e(endpoint, limit = 200) {
     const data = await fetchFromOpen5e(url);
     allResults = allResults.concat(data.results || []);
 
-    if (data.next) {
-      // Extract the endpoint from the full URL
-      const urlObj = new URL(data.next);
-      url = urlObj.pathname + urlObj.search;
-    } else {
-      url = null;
-    }
+    url = data.next || null;
   }
 
   return allResults;
