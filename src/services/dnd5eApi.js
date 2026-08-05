@@ -3,23 +3,78 @@
 // Open5e API: https://api.open5e.com/
 // SRD API: https://www.dnd5eapi.co/api/
 
+import { cacheGet, cacheSet } from './apiCache';
+
 const OPEN5E_BASE_URL = 'https://api.open5e.com/v1';
-const SRD_API_BASE_URL = 'https://www.dnd5eapi.co/api';
+// The SRD API moved its endpoints under /api/2014 — the bare /api path now
+// costs a 301 redirect on every request.
+const SRD_API_BASE_URL = 'https://www.dnd5eapi.co/api/2014';
+
+const FETCH_TIMEOUT_MS = 25000;
+
+/**
+ * fetch with an abort timeout so a hung API request can never block the
+ * app indefinitely.
+ */
+function fetchWithTimeout(url) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+  return fetch(url, { signal: controller.signal }).finally(() => clearTimeout(timer));
+}
+
+/**
+ * Shared fault-tolerant request pipeline:
+ * fresh cache → network (with timeout, one retry on transient failure) →
+ * stale cache as a last resort. 4xx responses are treated as authoritative
+ * (no retry, no stale fallback) so intentional 404 probes stay cheap.
+ */
+async function cachedFetch(url, { label }) {
+  const cached = await cacheGet(url);
+  if (cached) return cached;
+
+  let lastError;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const response = await fetchWithTimeout(url);
+      if (!response.ok) {
+        const err = new Error(`${label} request failed: ${response.status} ${response.statusText}`);
+        err.status = response.status;
+        // Client errors are authoritative — don't retry or serve stale data
+        if (response.status >= 400 && response.status < 500) throw err;
+        lastError = err;
+        continue;
+      }
+      const json = await response.json();
+      cacheSet(url, json);
+      return json;
+    } catch (error) {
+      if (error.status >= 400 && error.status < 500) throw error;
+      lastError = error;
+    }
+  }
+
+  // Network down, timed out, or 5xx twice — fall back to stale cache if we have one
+  const stale = await cacheGet(url, { allowStale: true });
+  if (stale) {
+    console.warn(`${label}: serving stale cached data for ${url} after network failure`);
+    return stale;
+  }
+  throw lastError;
+}
 
 /**
  * Generic fetch function for Open5e API with error handling
  * Open5e API returns paginated results with {count, next, previous, results: []}
+ * Responses are cached in IndexedDB — Open5e list queries take multiple
+ * seconds, but the content is static.
  */
 async function fetchFromOpen5e(endpoint) {
   try {
+    // Pagination follows absolute `next` URLs, which must not be re-prefixed
     const requestUrl = endpoint.startsWith('http') ? endpoint : `${OPEN5E_BASE_URL}${endpoint}`;
-    const response = await fetch(requestUrl);
-    if (!response.ok) {
-      throw new Error(`Open5e API request failed: ${response.status} ${response.statusText}`);
-    }
-    return await response.json();
+    return await cachedFetch(requestUrl, { label: 'Open5e API' });
   } catch (error) {
-    console.error(`Error fetching from Open5e ${endpoint}:`, error);
+    if (error.status !== 404) console.error(`Error fetching from Open5e ${endpoint}:`, error);
     throw error;
   }
 }
@@ -29,32 +84,110 @@ async function fetchFromOpen5e(endpoint) {
  */
 async function fetchFromSRD(endpoint) {
   try {
-    const response = await fetch(`${SRD_API_BASE_URL}${endpoint}`);
-    if (!response.ok) {
-      throw new Error(`SRD API request failed: ${response.status} ${response.statusText}`);
-    }
-    return await response.json();
+    return await cachedFetch(`${SRD_API_BASE_URL}${endpoint}`, { label: 'SRD API' });
   } catch (error) {
-    console.error(`Error fetching from SRD API ${endpoint}:`, error);
+    if (error.status !== 404) console.error(`Error fetching from SRD API ${endpoint}:`, error);
     throw error;
   }
 }
 
+function toAbsoluteOpen5eUrl(url) {
+  return url.startsWith('http') ? url : `${OPEN5E_BASE_URL}${url}`;
+}
+
 /**
- * Fetch all results from a paginated Open5e endpoint
+ * Read which numeric cursor parameter a `next` link advances. Open5e v1 pages
+ * by `page`, but the style is read from the response rather than assumed —
+ * guessing wrong silently refetches page 1 instead of advancing.
+ * Returns null for opaque cursors, whose URLs can't be predicted.
+ */
+function readPageCursorParam(nextUrl) {
+  try {
+    const params = new URL(toAbsoluteOpen5eUrl(nextUrl)).searchParams;
+    if (params.has('page')) return 'page';
+    if (params.has('offset')) return 'offset';
+  } catch {
+    // Unparseable next link — fall back to following it directly
+  }
+  return null;
+}
+
+/**
+ * Fetch all results from a paginated Open5e endpoint.
+ *
+ * Page 1 establishes the total `count` and the pagination style, then the
+ * remaining pages are requested in parallel — these lists run to thousands of
+ * rows, so following links one at a time is noticeably slow on a first visit.
+ * Opaque cursors fall back to sequential following. Each page URL is cached
+ * independently, so retrying after a mid-run failure only re-requests the
+ * pages that never arrived.
  */
 async function fetchAllPagesOpen5e(endpoint, limit = 200) {
-  let allResults = [];
-  let url = `${endpoint}${endpoint.includes('?') ? '&' : '?'}limit=${limit}`;
+  const sep = endpoint.includes('?') ? '&' : '?';
+  const firstUrl = `${endpoint}${sep}limit=${limit}`;
+  const firstPage = await fetchFromOpen5e(firstUrl);
+  const allResults = [...(firstPage.results || [])];
 
+  if (!firstPage.next || allResults.length === 0) return allResults;
+
+  const perPage = allResults.length;
+  const remaining = (firstPage.count || 0) - perPage;
+  const cursorParam = remaining > 0 ? readPageCursorParam(firstPage.next) : null;
+
+  if (cursorParam) {
+    const pageCount = Math.ceil(remaining / perPage);
+    const urls = [];
+    for (let i = 1; i <= pageCount; i++) {
+      const value = cursorParam === 'page' ? i + 1 : i * perPage;
+      urls.push(`${firstUrl}&${cursorParam}=${value}`);
+    }
+    const pages = await Promise.all(urls.map((pageUrl) => fetchFromOpen5e(pageUrl)));
+    for (const page of pages) allResults.push(...(page.results || []));
+    return allResults;
+  }
+
+  let url = firstPage.next;
+  const seen = new Set([toAbsoluteOpen5eUrl(firstUrl)]);
   while (url) {
-    const data = await fetchFromOpen5e(url);
-    allResults = allResults.concat(data.results || []);
+    // Guard against a malformed `next` that points back at a page already read
+    const absoluteUrl = toAbsoluteOpen5eUrl(url);
+    if (seen.has(absoluteUrl)) break;
+    seen.add(absoluteUrl);
 
+    const data = await fetchFromOpen5e(url);
+    allResults.push(...(data.results || []));
     url = data.next || null;
   }
 
   return allResults;
+}
+
+/**
+ * Fire two async list fetches simultaneously and merge the results.
+ * The source that resolves first forms the base; items from the other source
+ * that aren't already present (by dedupeKey) are appended.
+ *
+ * @param {Promise<any[]>} open5ePromise
+ * @param {Promise<any[]>} srdPromise
+ * @param {string|Function} dedupeKey - object key name or function(item) => string
+ */
+async function raceAndMerge(open5ePromise, srdPromise, dedupeKey = 'slug') {
+  const [o5e, srd] = await Promise.allSettled([open5ePromise, srdPromise]);
+  const o5eItems = o5e.status === 'fulfilled' ? (o5e.value || []) : [];
+  const srdItems = srd.status === 'fulfilled' ? (srd.value || []) : [];
+
+  if (!o5eItems.length) return srdItems;
+  if (!srdItems.length) return o5eItems;
+
+  const keyOf = typeof dedupeKey === 'function'
+    ? dedupeKey
+    : (item) => item[dedupeKey] || item.name || item.index || '';
+  const seen = new Set(o5eItems.map(keyOf));
+  const extras = srdItems.filter((item) => {
+    const k = keyOf(item);
+    return k && !seen.has(k);
+  });
+  return [...o5eItems, ...extras];
 }
 
 /**
@@ -885,86 +1018,56 @@ export async function fetchFeats() {
     featMap.set(feat.id.toLowerCase(), feat);
   });
 
-  // Try to supplement with Open5e feats (might have extended content)
-  try {
-    const open5eFeats = await fetchAllPagesOpen5e('/feats/');
-    if (open5eFeats && open5eFeats.length > 0) {
-      for (const open5eFeat of open5eFeats) {
-        const slug = open5eFeat.slug || open5eFeat.name?.toLowerCase().replace(/\s+/g, '-') || '';
-        const id = slug.toLowerCase();
+  // Fire Open5e and SRD feat list requests in parallel
+  const [open5eFeatsResult, srdFeatsResult] = await Promise.allSettled([
+    fetchAllPagesOpen5e('/feats/'),
+    fetchFromSRD('/feats'),
+  ]);
 
-        // Only add if not already in hardcoded list (hardcoded takes priority)
-        if (!featMap.has(id) && open5eFeat.name) {
-          try {
-            // Fetch full details to get complete description
-            const fullFeat = await fetchFeatDetails(slug);
-            if (fullFeat) {
-              featMap.set(id, fullFeat);
-            } else {
-              // Fallback to list data if detail fetch fails
-              featMap.set(id, {
-                id: slug,
-                name: open5eFeat.name,
-                description: Array.isArray(open5eFeat.desc)
-                  ? open5eFeat.desc.join('\n')
-                  : open5eFeat.desc || open5eFeat.description || '',
-                prerequisites: {
-                  race: [],
-                  classFeatures: [],
-                  abilities: {},
-                },
-              });
-            }
-          } catch (err) {
-            console.warn(`Could not fetch full details for Open5e feat ${slug}:`, err);
-            // Still add with available data
-            const desc = open5eFeat.desc || open5eFeat.description || '';
-            featMap.set(id, {
-              id: slug,
-              name: open5eFeat.name,
-              description: Array.isArray(desc) ? desc.join('\n') : desc,
-              prerequisites: {
-                race: [],
-                classFeatures: [],
-                abilities: {},
-              },
-            });
-          }
-        }
-      }
+  const open5eFeats = open5eFeatsResult.status === 'fulfilled' ? (open5eFeatsResult.value || []) : [];
+  const srdFeatRefs = srdFeatsResult.status === 'fulfilled'
+    ? ((srdFeatsResult.value?.results || []).slice(0, 50))
+    : [];
+
+  // Collect slugs for new feats (not in hardcoded list) from both sources
+  const newFeatSlugs = new Map(); // slug -> name (for display if detail fetch fails)
+
+  for (const open5eFeat of open5eFeats) {
+    const slug = open5eFeat.slug || open5eFeat.name?.toLowerCase().replace(/\s+/g, '-') || '';
+    const id = slug.toLowerCase();
+    if (!featMap.has(id) && open5eFeat.name) {
+      newFeatSlugs.set(slug, { name: open5eFeat.name, desc: open5eFeat.desc || open5eFeat.description || '', source: 'open5e' });
     }
-  } catch (open5eError) {
-    console.debug('Open5e feats not available or failed, using hardcoded feats', open5eError);
+  }
+  for (const featRef of srdFeatRefs) {
+    const slug = featRef.index || featRef.slug || '';
+    const id = slug.toLowerCase();
+    if (!featMap.has(id) && !newFeatSlugs.has(slug)) {
+      newFeatSlugs.set(slug, { name: featRef.name || slug, desc: '', source: 'srd' });
+    }
   }
 
-  // Also try SRD API to supplement (though SRD has fewer feats)
-  try {
-    const srdFeats = await fetchFromSRD('/feats');
-    if (
-      srdFeats &&
-      srdFeats.results &&
-      Array.isArray(srdFeats.results) &&
-      srdFeats.results.length > 0
-    ) {
-      for (const featRef of srdFeats.results.slice(0, 50)) {
-        const slug = featRef.index || featRef.slug || '';
-        const id = slug.toLowerCase();
+  // Fetch all new feat details in parallel (batched to avoid flooding)
+  const slugEntries = Array.from(newFeatSlugs.entries());
+  const detailResults = await Promise.allSettled(
+    slugEntries.map(([slug]) => fetchFeatDetails(slug))
+  );
 
-        // Only add if not already in map (hardcoded takes priority)
-        if (!featMap.has(id)) {
-          try {
-            const featDetails = await fetchFeatDetails(slug);
-            if (featDetails) {
-              featMap.set(id, featDetails);
-            }
-          } catch (err) {
-            console.warn(`Could not fetch SRD feat details for ${slug}:`, err);
-          }
-        }
-      }
+  for (let i = 0; i < slugEntries.length; i++) {
+    const [slug, fallback] = slugEntries[i];
+    const id = slug.toLowerCase();
+    const result = detailResults[i];
+    if (result.status === 'fulfilled' && result.value) {
+      featMap.set(id, result.value);
+    } else {
+      const desc = fallback.desc;
+      featMap.set(id, {
+        id: slug,
+        name: fallback.name,
+        description: Array.isArray(desc) ? desc.join('\n') : desc,
+        prerequisites: { race: [], classFeatures: [], abilities: {} },
+      });
     }
-  } catch (srdError) {
-    console.debug('SRD API feats not available or failed');
   }
 
   // Convert map to array

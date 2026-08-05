@@ -1,5 +1,21 @@
 // D&D 5e Class Data
 
+// Hit die (max face value) per class
+export const classHitDice = {
+  Barbarian: 12,
+  Fighter: 10,
+  Paladin: 10,
+  Ranger: 10,
+  Bard: 8,
+  Cleric: 8,
+  Druid: 8,
+  Monk: 8,
+  Rogue: 8,
+  Warlock: 8,
+  Sorcerer: 6,
+  Wizard: 6,
+};
+
 // Class armor proficiencies
 export const classArmorProficiencies = {
   Fighter: { light: true, medium: true, heavy: true, shield: true },

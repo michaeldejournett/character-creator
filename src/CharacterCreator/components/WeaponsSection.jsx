@@ -99,7 +99,7 @@ const WeaponsSection = ({ character, setCharacter, weaponsData }) => {
               : null;
           const effectiveWeapon = weaponData || weapon;
           const isProficient = character.class
-            ? hasWeaponProficiency(effectiveWeapon, character.class)
+            ? hasWeaponProficiency(effectiveWeapon, character.class, classWeaponProficiencies, specificWeaponProficiencies)
             : false;
           const attackBonus = calculateAttackBonus(effectiveWeapon, character);
           const damage = calculateDamage(effectiveWeapon, character);

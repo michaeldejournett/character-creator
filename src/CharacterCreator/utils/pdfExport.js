@@ -877,7 +877,13 @@ export const generatePDF = async (
 ) => {
   try {
     const templateUrl = `${import.meta.env.BASE_URL}docs/5E_CharacterSheet_Fillable.pdf`;
-    const existingPdfBytes = await fetch(templateUrl).then((res) => res.arrayBuffer());
+    const existingPdfBytes = await fetch(templateUrl).then((res) => {
+      // Without this, an error page's HTML would reach pdf-lib as "PDF bytes"
+      if (!res.ok) {
+        throw new Error(`could not load the sheet template (${res.status} ${res.statusText})`);
+      }
+      return res.arrayBuffer();
+    });
     const pdfBytes = await fillCharacterSheetAndSave(
       character,
       currentAC,

@@ -1,14 +1,67 @@
-import React from 'react';
-import { FaShieldAlt } from 'react-icons/fa';
+import React, { useMemo } from 'react';
+import { FaShieldAlt, FaDice } from 'react-icons/fa';
 import {
   hasArmorProficiency,
   hasShieldProficiency,
   meetsStrengthRequirement,
   getStrengthRequirement,
 } from '../utils/proficiencies';
-import { classArmorProficiencies } from '../data/classData';
+import { getModifier } from '../utils/calculations';
+import { classArmorProficiencies, classHitDice } from '../data/classData';
+
+function rollDie(sides) {
+  return Math.floor(Math.random() * sides) + 1;
+}
 
 const CombatStatsSection = ({ character, setCharacter, armors, currentAC }) => {
+  const hitDie = classHitDice[character.class] || null;
+  const conMod = getModifier(character.stats?.constitution ?? 10);
+  const level = character.level || 1;
+
+  const rolledLevels = useMemo(() => (character.hpRolls || []).length, [character.hpRolls]);
+  const nextLevel = rolledLevels + 1;
+
+  function rollForLevel(lvl) {
+    // Level 1 always gets max hit die
+    const roll = lvl === 1 ? hitDie : rollDie(hitDie);
+    const total = Math.max(1, roll + conMod);
+    return { level: lvl, roll, conMod, total };
+  }
+
+  function handleRollNext() {
+    if (!hitDie || nextLevel > level) return;
+    const entry = rollForLevel(nextLevel);
+    const newRolls = [...(character.hpRolls || []), entry];
+    const newMax = newRolls.reduce((sum, r) => sum + r.total, 0);
+    setCharacter((prev) => ({
+      ...prev,
+      hpRolls: newRolls,
+      hp: { ...prev.hp, max: newMax, current: newMax },
+    }));
+  }
+
+  function handleRollAll() {
+    if (!hitDie) return;
+    const newRolls = [];
+    for (let lvl = 1; lvl <= level; lvl++) {
+      newRolls.push(rollForLevel(lvl));
+    }
+    const newMax = newRolls.reduce((sum, r) => sum + r.total, 0);
+    setCharacter((prev) => ({
+      ...prev,
+      hpRolls: newRolls,
+      hp: { ...prev.hp, max: newMax, current: newMax },
+    }));
+  }
+
+  function handleClearRolls() {
+    setCharacter((prev) => ({
+      ...prev,
+      hpRolls: [],
+      hp: { ...prev.hp, max: 0, current: 0 },
+    }));
+  }
+
   return (
     <>
       <div className="sheet-section">
@@ -36,7 +89,6 @@ const CombatStatsSection = ({ character, setCharacter, armors, currentAC }) => {
                 );
                 const strReq = getStrengthRequirement(newArmor, armors);
 
-                // Build warning message
                 let warningMsg = '';
                 if (!isProficient && character.class) {
                   warningMsg += `${character.class} is not proficient with this armor type. You will have disadvantage on ability checks, saving throws, and attack rolls.`;
@@ -46,7 +98,6 @@ const CombatStatsSection = ({ character, setCharacter, armors, currentAC }) => {
                   warningMsg += `This armor requires Strength ${strReq}. Your Strength is ${character.stats.strength}. Your speed is reduced by 10 feet.`;
                 }
 
-                // Show warning if needed, but always allow selection
                 if (warningMsg && (!isProficient || !meetsStrReq)) {
                   if (window.confirm(`Warning:\n\n${warningMsg}\n\nContinue?`)) {
                     setCharacter((prev) => ({ ...prev, armor: newArmor }));
@@ -197,6 +248,8 @@ const CombatStatsSection = ({ character, setCharacter, armors, currentAC }) => {
             />
           </div>
         </div>
+
+        {/* HP Section */}
         <div className="form-row">
           <div className="form-group">
             <label>HP Max:</label>
@@ -241,9 +294,111 @@ const CombatStatsSection = ({ character, setCharacter, armors, currentAC }) => {
             />
           </div>
         </div>
+
+        {/* HP Rolling */}
+        {hitDie && (
+          <div
+            style={{
+              marginTop: '0.75rem',
+              padding: '0.75rem',
+              background: '#f3f4f6',
+              borderRadius: '6px',
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.5rem',
+                flexWrap: 'wrap',
+                marginBottom: rolledLevels > 0 ? '0.5rem' : 0,
+              }}
+            >
+              <FaDice style={{ color: '#6b7280' }} />
+              <span style={{ fontSize: '0.85em', color: '#374151', fontWeight: 500 }}>
+                Hit Die: d{hitDie}
+                {conMod !== 0 && (
+                  <span style={{ color: '#6b7280', fontWeight: 400 }}>
+                    {' '}(CON {conMod >= 0 ? '+' : ''}{conMod} per level)
+                  </span>
+                )}
+              </span>
+              {rolledLevels < level && (
+                <button
+                  onClick={handleRollNext}
+                  style={rollBtn}
+                  title={`Roll HP for level ${nextLevel}`}
+                >
+                  Roll Level {nextLevel}
+                </button>
+              )}
+              <button onClick={handleRollAll} style={rollBtn} title="Re-roll HP for all levels">
+                Roll All ({level} {level === 1 ? 'level' : 'levels'})
+              </button>
+              {rolledLevels > 0 && (
+                <button onClick={handleClearRolls} style={clearBtn}>
+                  Clear
+                </button>
+              )}
+            </div>
+
+            {rolledLevels > 0 && (
+              <div style={{ fontSize: '0.8em', color: '#4b5563' }}>
+                {character.hpRolls.map((r) => (
+                  <span
+                    key={r.level}
+                    style={{
+                      display: 'inline-block',
+                      marginRight: '0.5rem',
+                      background: '#e5e7eb',
+                      borderRadius: '3px',
+                      padding: '1px 5px',
+                    }}
+                    title={
+                      r.level === 1
+                        ? `Level 1: max (${r.roll}) + CON ${r.conMod >= 0 ? '+' : ''}${r.conMod} = ${r.total}`
+                        : `Level ${r.level}: rolled ${r.roll} + CON ${r.conMod >= 0 ? '+' : ''}${r.conMod} = ${r.total}`
+                    }
+                  >
+                    Lv{r.level}: {r.total}
+                    {r.level === 1 && (
+                      <span style={{ color: '#9ca3af', fontSize: '0.85em' }}> (max)</span>
+                    )}
+                  </span>
+                ))}
+                {rolledLevels < level && (
+                  <span style={{ color: '#9ca3af' }}>
+                    +{' '}
+                    {level - rolledLevels} level{level - rolledLevels !== 1 ? 's' : ''} not yet rolled
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </>
   );
+};
+
+const rollBtn = {
+  padding: '2px 10px',
+  fontSize: '0.8em',
+  background: '#2563eb',
+  color: '#fff',
+  border: 'none',
+  borderRadius: '4px',
+  cursor: 'pointer',
+};
+
+const clearBtn = {
+  padding: '2px 8px',
+  fontSize: '0.8em',
+  background: 'none',
+  color: '#6b7280',
+  border: '1px solid #d1d5db',
+  borderRadius: '4px',
+  cursor: 'pointer',
 };
 
 export default CombatStatsSection;

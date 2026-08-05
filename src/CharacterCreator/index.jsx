@@ -74,11 +74,14 @@ import SkillsSection from './components/SkillsSection';
 import CombatStatsSection from './components/CombatStatsSection';
 import WeaponsSection from './components/WeaponsSection';
 import PhysicalSection from './components/PhysicalSection';
+import FeatureDescription from './components/FeatureDescription';
+import LLMSettings from './components/LLMSettings';
 const CharacterCreator = () => {
   // Fetch all D&D 5e data from API
   const {
     loading: dataLoading,
-    error: dataError,
+    sectionErrors,
+    retryFailedSections,
     data: apiData,
     fetchClassDetails,
     fetchBackgroundDetails,
@@ -86,6 +89,13 @@ const CharacterCreator = () => {
     getClassSubclasses,
     fetchSubclassDetails,
   } = useDnd5eData();
+
+  // True only while the core dropdowns (class/race/background) are still loading.
+  // Weapons and spells load independently after the form is already visible.
+  const coreLoading = dataLoading.classes || dataLoading.races || dataLoading.backgrounds;
+  const failedCoreSections = ['classes', 'races', 'backgrounds'].filter(
+    (section) => sectionErrors[section]
+  );
 
   const [character, setCharacter] = useState({
     name: '',
@@ -138,6 +148,7 @@ const CharacterCreator = () => {
       current: 0,
       temp: 0,
     },
+    hpRolls: [], // Per-level HP rolls: [{ level, roll, conMod, total }]
     ac: 10,
     speed: 30,
     armor: '',
@@ -338,6 +349,7 @@ const CharacterCreator = () => {
   // are imported from './utils/calculations' - no need to redefine them
 
   const [isGeneratingPDF, setIsGeneratingPDF] = useState(false);
+  const [showLLMSettings, setShowLLMSettings] = useState(false);
   const generatePDF = async () => {
     setIsGeneratingPDF(true);
     try {
@@ -357,28 +369,58 @@ const CharacterCreator = () => {
   };
 
   // Old PDF generation code removed - now using extracted function in pdfExport.js
-  // Show loading state while API data is being fetched
-  if (dataLoading) {
+  // Block only on core dropdowns; weapons/spells render with inline spinners
+  if (coreLoading) {
+    const steps = [
+      { label: 'Classes & subclasses', done: !dataLoading.classes },
+      { label: 'Races & lineages', done: !dataLoading.races },
+      { label: 'Backgrounds', done: !dataLoading.backgrounds },
+    ];
     return (
       <div className="character-creator">
-        <div className="creator-container" style={{ padding: '2rem', textAlign: 'center' }}>
-          <h2>Loading D&D 5e Data...</h2>
-          <p>Fetching character data from the SRD API...</p>
+        <div className="creator-container loading-screen" role="status" aria-live="polite">
+          <svg className="loading-die" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M12 2l8.5 5v10L12 22l-8.5-5V7L12 2z" />
+            <path d="M12 2v7.5M3.5 7L12 9.5 20.5 7M12 22v-8M12 14l-8.5-4M12 14l8.5-4" />
+          </svg>
+          <h2>Preparing the character forge…</h2>
+          <div className="loading-steps">
+            {steps.map((step) => (
+              <div key={step.label} className={`loading-step${step.done ? ' done' : ''}`}>
+                <span className="step-dot" aria-hidden="true" />
+                {step.label}
+                {step.done ? ' ✓' : ''}
+              </div>
+            ))}
+          </div>
+          <p className="loading-note">
+            The first visit fetches the full D&amp;D 5e library from the public Open5e API, which
+            can take a little while. Everything is cached afterwards, so return visits load
+            instantly.
+          </p>
         </div>
       </div>
     );
   }
 
-  // Show error state if API failed
-  if (dataError) {
+  // Show error state if any of the core sections failed to load
+  if (failedCoreSections.length > 0) {
     return (
       <div className="character-creator">
-        <div className="creator-container" style={{ padding: '2rem', textAlign: 'center' }}>
-          <h2>Error Loading Data</h2>
-          <p>Failed to load D&D 5e data from the API: {dataError.message}</p>
-          <p style={{ marginTop: '1rem', color: '#666' }}>
-            Please check your internet connection and try again.
+        <div className="creator-container loading-screen" role="alert">
+          <svg className="loading-die error-die" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M12 2l8.5 5v10L12 22l-8.5-5V7L12 2z" />
+            <path d="M12 2v7.5M3.5 7L12 9.5 20.5 7M12 22v-8M12 14l-8.5-4M12 14l8.5-4" />
+          </svg>
+          <h2>The dice betrayed us</h2>
+          <p className="loading-note">
+            Couldn&apos;t load {failedCoreSections.join(', ')} from the D&amp;D 5e APIs. The
+            public APIs may be down, or your connection may have dropped. Nothing is lost —
+            retry when you&apos;re ready.
           </p>
+          <button type="button" className="download-button" onClick={retryFailedSections}>
+            Retry loading
+          </button>
         </div>
       </div>
     );
@@ -392,11 +434,20 @@ const CharacterCreator = () => {
             <FaArrowLeft /> Back to Playground
           </a>
           <div className="header-buttons">
+            <button
+              className="download-button"
+              onClick={() => setShowLLMSettings(true)}
+              style={{ marginRight: '0.5rem', background: '#4a4a8a' }}
+              title="AI Feature Summaries"
+            >
+              ✦ AI Summaries
+            </button>
             <button className="download-button" onClick={generatePDF} disabled={isGeneratingPDF}>
               <FaDownload />
               {isGeneratingPDF ? 'Generating PDF...' : 'Download PDF'}
             </button>
           </div>
+          {showLLMSettings && <LLMSettings onClose={() => setShowLLMSettings(false)} />}
           <h1 className="creator-title">
             <FaDice />
             D&D Character Creator
@@ -427,11 +478,24 @@ const CharacterCreator = () => {
               armors={armors}
               currentAC={currentAC}
             />
-            <WeaponsSection
-              character={character}
-              setCharacter={setCharacter}
-              weaponsData={weaponsData}
-            />
+            {dataLoading.weapons ? (
+              <div className="sheet-section inline-loading">
+                <span className="inline-spinner" aria-hidden="true" /> Loading weapons…
+              </div>
+            ) : sectionErrors.weapons ? (
+              <div className="sheet-section inline-loading inline-error">
+                Couldn&apos;t load weapons.
+                <button type="button" className="inline-retry-btn" onClick={retryFailedSections}>
+                  Retry
+                </button>
+              </div>
+            ) : (
+              <WeaponsSection
+                character={character}
+                setCharacter={setCharacter}
+                weaponsData={weaponsData}
+              />
+            )}
             <div className="sheet-section">
               <h3 className="section-title">
                 <FaMagic />
@@ -523,17 +587,7 @@ const CharacterCreator = () => {
                     {character.raceTraits.filter(Boolean).map((trait, index) => (
                       <div key={trait?.index ?? index} style={{ marginBottom: '0.5rem' }}>
                         <strong style={{ color: '#111827' }}>{trait?.name ?? 'Trait'}</strong>
-                        {trait?.description && (
-                          <p
-                            style={{
-                              margin: '0.25rem 0 0 0',
-                              fontSize: '0.85em',
-                              color: '#374151',
-                            }}
-                          >
-                            {trait.description}
-                          </p>
-                        )}
+                        <FeatureDescription name={trait?.name ?? 'Trait'} text={trait?.description} character={character} />
                       </div>
                     ))}
                   </div>
@@ -569,17 +623,7 @@ const CharacterCreator = () => {
                             (Level {feature.level})
                           </span>
                         )}
-                        {feature.description && (
-                          <p
-                            style={{
-                              margin: '0.25rem 0 0 0',
-                              fontSize: '0.85em',
-                              color: '#374151',
-                            }}
-                          >
-                            {feature.description}
-                          </p>
-                        )}
+                        <FeatureDescription name={feature.name} text={feature.description} character={character} />
                       </div>
                     ))}
                   </div>
@@ -615,17 +659,7 @@ const CharacterCreator = () => {
                             (Level {feature.level})
                           </span>
                         )}
-                        {feature.description && (
-                          <p
-                            style={{
-                              margin: '0.25rem 0 0 0',
-                              fontSize: '0.85em',
-                              color: '#374151',
-                            }}
-                          >
-                            {feature.description}
-                          </p>
-                        )}
+                        <FeatureDescription name={feature.name} text={feature.description} character={character} />
                       </div>
                     ))}
                   </div>
@@ -654,18 +688,7 @@ const CharacterCreator = () => {
                     {character.feats.map((feat, index) => (
                       <div key={index} style={{ marginBottom: '0.5rem' }}>
                         <strong style={{ color: '#111827' }}>{feat.name}</strong>
-                        {feat.description && (
-                          <p
-                            style={{
-                              margin: '0.25rem 0 0 0',
-                              fontSize: '0.85em',
-                              color: '#374151',
-                              whiteSpace: 'pre-wrap',
-                            }}
-                          >
-                            {feat.description}
-                          </p>
-                        )}
+                        <FeatureDescription name={feat.name} text={feat.description} character={character} />
                       </div>
                     ))}
                   </div>
@@ -1243,30 +1266,32 @@ const CharacterCreator = () => {
                             Remove
                           </button>
                         </div>
-                        {feat.description && (
-                          <p
-                            style={{
-                              margin: '0.25rem 0 0 0',
-                              fontSize: '0.85em',
-                              color: '#374151',
-                              whiteSpace: 'pre-wrap',
-                            }}
-                          >
-                            {feat.description}
-                          </p>
-                        )}
+                        <FeatureDescription name={feat.name} text={feat.description} character={character} />
                       </div>
                     ))}
                   </div>
                 )}
               </div>
 
-              <SpellSelector
-                character={character}
-                allSpells={allSpells}
-                setCharacter={setCharacter}
-                onSpellsChange={(spells) => setCharacter((prev) => ({ ...prev, spells }))}
-              />
+              {dataLoading.spells ? (
+                <div className="inline-loading">
+                  <span className="inline-spinner" aria-hidden="true" /> Loading spells…
+                </div>
+              ) : sectionErrors.spells ? (
+                <div className="inline-loading inline-error">
+                  Couldn&apos;t load spells.
+                  <button type="button" className="inline-retry-btn" onClick={retryFailedSections}>
+                    Retry
+                  </button>
+                </div>
+              ) : (
+                <SpellSelector
+                  character={character}
+                  allSpells={allSpells}
+                  setCharacter={setCharacter}
+                  onSpellsChange={(spells) => setCharacter((prev) => ({ ...prev, spells }))}
+                />
+              )}
             </div>
           </div>
 
@@ -1284,6 +1309,33 @@ const CharacterCreator = () => {
                 {character.background && (
                   <div className="preview-background">{character.background}</div>
                 )}
+              </div>
+            </div>
+            <div className="preview-abilities" aria-label="Ability scores summary">
+              {Object.entries(character.stats).map(([ability, score]) => (
+                <div key={ability} className="preview-ability">
+                  <span className="preview-ability-name">{ability.slice(0, 3)}</span>
+                  <span className="preview-ability-score">{score}</span>
+                  <span className="preview-ability-mod">{getModifierString(score)}</span>
+                </div>
+              ))}
+            </div>
+            <div className="preview-derived" aria-label="Derived stats summary">
+              <div className="preview-derived-stat">
+                <span className="preview-derived-value">{currentAC}</span>
+                <span className="preview-derived-label">AC</span>
+              </div>
+              <div className="preview-derived-stat">
+                <span className="preview-derived-value">{character.hp.max || '—'}</span>
+                <span className="preview-derived-label">HP Max</span>
+              </div>
+              <div className="preview-derived-stat">
+                <span className="preview-derived-value">+{getProficiencyBonus(character.level)}</span>
+                <span className="preview-derived-label">Prof.</span>
+              </div>
+              <div className="preview-derived-stat">
+                <span className="preview-derived-value">{character.speed}</span>
+                <span className="preview-derived-label">Speed</span>
               </div>
             </div>
           </div>

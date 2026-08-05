@@ -107,7 +107,7 @@ function splitIntoSentenceChunks(text, maxWordsPerChunk = MAX_WORDS_INPUT) {
  * Extractive summary tuned for D&D 5e traits/features.
  * D&D text often uses ***Trait Name.*** Description. We preserve trait headings
  * and take the first sentence of each, or first N sentences for plain text.
- * Produces coherent output without AI (which fails from CSP and produces nonsense on rules text).
+ * Used as a synchronous fallback when WebLLM is unavailable or not yet loaded.
  * @param {string} text
  * @param {number} maxChars - Max length (default 300)
  * @returns {string}

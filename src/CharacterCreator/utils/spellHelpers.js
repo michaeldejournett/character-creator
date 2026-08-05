@@ -300,5 +300,13 @@ export function getAvailableSpells(character, allSpells) {
     return canAccessSpellLevel(character.class, character.level || 1, spell.level || 0);
   });
 
+  // Deduplicate by id — the API can return the same spell multiple times
+  const seen = new Set();
+  availableSpells = availableSpells.filter((spell) => {
+    if (seen.has(spell.id)) return false;
+    seen.add(spell.id);
+    return true;
+  });
+
   return availableSpells;
 }
