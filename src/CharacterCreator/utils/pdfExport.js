@@ -1,7 +1,7 @@
 // D&D 5e PDF Export Utilities
 
 import { PDFDocument, StandardFonts } from 'pdf-lib';
-import { truncateForPDF, splitForOverflow } from './sampleCharacter.js';
+import { truncateForPDF } from './sampleCharacter.js';
 import { summarizeSection, composeFeatureLine, stripMarkdown } from './summarizeFeatures.js';
 import { deduplicateFeaturesByName } from './apiDataTransformers.js';
 import { getModifier } from './calculations.js';
@@ -105,6 +105,233 @@ export function fitFieldText(text, font, { width, height, multiline, maxSize }) 
   return { size, text: `${lines.slice(0, maxLines).join('\n')}…` };
 }
 
+/** How many wrapped lines of `size` fit in a box. */
+function lineCapacity(box, size) {
+  return Math.floor(Math.max(1, box.height - FIELD_PADDING_Y) / (size * LINE_HEIGHT_RATIO));
+}
+
+function isHeading(line) {
+  return /^[A-Z][A-Z '&+]*:$/.test(String(line).trim());
+}
+
+function trimBlankEdges(units) {
+  const out = [...units];
+  while (out.length && !out[0].trim()) out.shift();
+  while (out.length && !out[out.length - 1].trim()) out.pop();
+  return out;
+}
+
+/**
+ * How many leading units fit in the box when joined and wrapped. Measures the
+ * joined block rather than each unit alone, so a comma-run list is packed by
+ * how it actually reflows, not by a per-item estimate.
+ */
+function countUnitsThatFit(units, font, size, box, separator) {
+  const width = Math.max(1, box.width - FIELD_PADDING_X * 2);
+  const capacity = lineCapacity(box, size);
+  let fits = 0;
+  for (let i = 1; i <= units.length; i++) {
+    if (wrapLines(units.slice(0, i).join(separator), font, size, width).length > capacity) break;
+    fits = i;
+  }
+  // A heading with nothing under it reads as a mistake; let it start the next box.
+  while (fits > 0 && separator === '\n' && isHeading(units[fits - 1])) fits--;
+  return fits;
+}
+
+/**
+ * Spread a list of units across a primary box and an optional continuation box,
+ * at the largest size where the whole list fits in both.
+ *
+ * Splitting on a character count instead produces two visible faults: the first
+ * box is cut before it is full, and the continuation opens mid-word. Both boxes
+ * share one size so a list that spans pages reads as one list.
+ *
+ * @param {string[]} units - the smallest pieces that may be separated
+ * @param {import('pdf-lib').PDFFont} font
+ * @param {{width: number, height: number}[]} boxes - primary first
+ * @param {{ maxSize?: number, separator?: string }} [options]
+ * @returns {{ size: number, texts: string[], dropped: number }}
+ */
+export function splitUnitsAcrossBoxes(
+  units,
+  font,
+  boxes,
+  { maxSize = MAX_FIELD_FONT_SIZE, separator = '\n' } = {}
+) {
+  const usable = trimBlankEdges((units || []).filter((u) => typeof u === 'string'));
+  if (usable.length === 0 || boxes.length === 0) {
+    return { size: maxSize, texts: boxes.map(() => ''), dropped: usable.length };
+  }
+
+  const distribute = (size) => {
+    let remaining = usable;
+    const texts = [];
+    for (const box of boxes) {
+      const fits = countUnitsThatFit(remaining, font, size, box, separator);
+      texts.push(trimBlankEdges(remaining.slice(0, fits)).join(separator));
+      remaining = remaining.slice(fits);
+    }
+    return { texts, remaining };
+  };
+
+  for (let size = maxSize; size >= MIN_FIELD_FONT_SIZE; size -= 0.5) {
+    const { texts, remaining } = distribute(size);
+    if (remaining.length === 0) return { size, texts, dropped: 0 };
+  }
+
+  // Past the readable floor. Fill both boxes and mark the loss rather than
+  // drawing text outside the box, where it is invisible when printed.
+  const size = MIN_FIELD_FONT_SIZE;
+  const { texts, remaining } = distribute(size);
+  if (!texts[0] && usable.length > 0) {
+    // A single unit taller than the whole first box: keep the part that fits.
+    const width = Math.max(1, boxes[0].width - FIELD_PADDING_X * 2);
+    const wrapped = wrapLines(usable[0], font, size, width);
+    texts[0] = wrapped.slice(0, lineCapacity(boxes[0], size)).join(' ');
+  }
+  if (remaining.length > 0) {
+    const last = texts.length - 1;
+    texts[last] = `${texts[last] || ''}…`.trim();
+  }
+  return { size, texts, dropped: remaining.length };
+}
+
+/**
+ * Group the sheet's spell-name slots into one block per spell level, reading
+ * the template's own geometry.
+ *
+ * The field names cannot be trusted for this. On the stock sheet the cantrip
+ * block is "Spells 1014, 1016..1022" while "Spells 1015" sits in the 1st-level
+ * block, and the levels hold 8/12/13/13/13/9/9/9/7/7 slots rather than a
+ * uniform ten. Numbering the slots therefore files spells under the wrong
+ * level — a cantrip printed as a 1st-level spell.
+ *
+ * Blocks are returned in reading order: down each column, columns left to
+ * right, so index 0 is cantrips and index 9 is 9th level.
+ *
+ * @param {{name: string, field: object, x: number, y: number, page: number}[]} slots
+ * @param {{ columnTolerance?: number, blockGap?: number }} [options]
+ * @returns {Array<Array<object>>}
+ */
+export function groupSlotsIntoBlocks(slots, { columnTolerance = 20, blockGap = 20 } = {}) {
+  if (!Array.isArray(slots) || slots.length === 0) return [];
+
+  // Cluster into columns; widget x values wobble by a point between rows.
+  const columns = [];
+  for (const slot of [...slots].sort((a, b) => a.page - b.page || a.x - b.x)) {
+    const column = columns.find(
+      (c) => c.page === slot.page && Math.abs(c.x - slot.x) <= columnTolerance
+    );
+    if (column) {
+      column.slots.push(slot);
+    } else {
+      columns.push({ page: slot.page, x: slot.x, slots: [slot] });
+    }
+  }
+
+  const blocks = [];
+  for (const column of columns) {
+    column.slots.sort((a, b) => b.y - a.y); // top of the page first
+    let current = [];
+    let previousY = null;
+    for (const slot of column.slots) {
+      if (previousY !== null && previousY - slot.y > blockGap) {
+        blocks.push(current);
+        current = [];
+      }
+      current.push(slot);
+      previousY = slot.y;
+    }
+    if (current.length) blocks.push(current);
+  }
+
+  // Reading order across the page: each column top-to-bottom, left to right.
+  return blocks.sort((a, b) => a[0].page - b[0].page || a[0].x - b[0].x || b[0].y - a[0].y);
+}
+
+/** Position of a field's first widget, or null. */
+function widgetPosition(field, pageRefs) {
+  try {
+    const widget = field?.acroField?.getWidgets()[0];
+    if (!widget) return null;
+    const { x, y, width, height } = widget.getRectangle();
+    const pageRef = typeof widget.P === 'function' ? widget.P() : null;
+    const page = pageRef ? pageRefs.findIndex((ref) => ref === pageRef) : 0;
+    return { x, y, width, height, page: page === -1 ? 0 : page };
+  } catch (e) {
+    return null;
+  }
+}
+
+/**
+ * Find the "prepared" checkbox sitting on the same row as a spell slot.
+ * Cantrips have no checkbox on the stock sheet, so a miss is normal and the
+ * caller simply skips it rather than guessing by field number.
+ */
+function checkboxForRow(slot, checkboxes) {
+  let best = null;
+  for (const box of checkboxes) {
+    if (box.page !== slot.page) continue;
+    const dy = Math.abs(box.y - slot.y);
+    const dx = slot.x - box.x;
+    if (dy > 6 || dx <= 0 || dx > 40) continue;
+    if (!best || dy < best.dy) best = { box, dy };
+  }
+  return best?.box ?? null;
+}
+
+/** The widget box of a field, or null when it has none. */
+function fieldBox(field) {
+  try {
+    const widget = field?.acroField?.getWidgets()[0];
+    if (!widget) return null;
+    const { width, height } = widget.getRectangle();
+    return { width, height };
+  } catch (e) {
+    return null;
+  }
+}
+
+/**
+ * Fill a primary field and its continuation field with one list, sized as a
+ * unit. Fields without a usable box are skipped so a template variant that
+ * lacks the continuation still gets everything the primary can hold.
+ */
+function fillPairedBoxes(candidateFields, units, font, preSizedFields, options = {}) {
+  const usable = candidateFields
+    .map((field) => ({ field, box: field ? fieldBox(field) : null }))
+    .filter((entry) => entry.field && entry.box);
+  if (usable.length === 0) return { size: 0, dropped: units.length };
+
+  const { size, texts, dropped } = splitUnitsAcrossBoxes(
+    units,
+    font,
+    usable.map((entry) => entry.box),
+    options
+  );
+
+  usable.forEach(({ field }, index) => {
+    const text = texts[index];
+    if (!text) return;
+    try {
+      field.setText(text);
+      try {
+        field.setFontSize(size);
+      } catch (e) {
+        // Some template fields carry no default appearance for setFontSize to
+        // edit; give them one so they size with everything else.
+        field.acroField.setDefaultAppearance(`/Helv ${size} Tf 0 g`);
+      }
+      preSizedFields.add(field.getName());
+    } catch (e) {
+      console.warn(`Could not fill "${field.getName()}": ${e.message}`);
+    }
+  });
+
+  return { size, dropped };
+}
+
 // Core: fill character sheet and return PDF bytes. Pass template bytes for Node/standalone use.
 export const fillCharacterSheetAndSave = async (
   character,
@@ -119,6 +346,15 @@ export const fillCharacterSheetAndSave = async (
 ) => {
   const pdfDoc = await PDFDocument.load(pdfTemplateBytes);
   const form = pdfDoc.getForm();
+
+  // Needed up front: the long-text fields below are split by what actually fits
+  // their box, which cannot be worked out without measuring the font.
+  const appearanceFont = await pdfDoc.embedFont(StandardFonts.Helvetica);
+
+  // Fields the paired-box splitting already sized. The per-field pass at the
+  // end must leave these alone or it would re-fit each half on its own and the
+  // continuation would end up at a different size from the text it continues.
+  const preSizedFields = new Set();
 
   // Get all form fields
   const fields = form.getFields();
@@ -452,27 +688,26 @@ export const fillCharacterSheetAndSave = async (
   const equipmentField = fieldMap.get('Equipment');
   const treasureField = fieldMap.get('Treasure');
   if (equipmentField) {
+    // Kept as a comma run, which reflows into the box far more tightly than one
+    // item per line, but split between items so a long pack list never runs on
+    // to the Treasure box mid-name.
+    let equipmentLines = [];
     if (Array.isArray(character.equipment) && character.equipment.length > 0) {
-      const equipmentList = character.equipment
-        .map((item) => {
-          if (item.quantity > 1) {
-            return `${item.name} (x${item.quantity})`;
-          }
-          return item.name;
-        })
-        .join(', ');
-      const { primary, overflow } = splitForOverflow(equipmentList, 500);
-      equipmentField.setText(primary);
-      if (overflow && treasureField) {
-        treasureField.setText(overflow);
-      } else {
-      }
+      equipmentLines = character.equipment.map((item) =>
+        item.quantity > 1 ? `${item.name} (x${item.quantity})` : item.name
+      );
     } else if (typeof character.equipment === 'string' && character.equipment.trim()) {
-      const { primary, overflow } = splitForOverflow(character.equipment, 500);
-      equipmentField.setText(primary);
-      if (overflow && treasureField) {
-        treasureField.setText(overflow);
-      }
+      equipmentLines = character.equipment.split(/\r?\n|,\s*/).filter((s) => s.trim());
+    }
+
+    if (equipmentLines.length > 0) {
+      fillPairedBoxes(
+        [equipmentField, treasureField],
+        equipmentLines,
+        appearanceFont,
+        preSizedFields,
+        { separator: ', ' }
+      );
     }
   }
 
@@ -641,108 +876,73 @@ export const fillCharacterSheetAndSave = async (
       spellsByLevel[level].push(spell);
     });
 
-    // Find all spell name fields (pattern: "Spells 10XX")
-    const allSpellFields = [];
+    // Locate the spell slots and prepared checkboxes by where they sit on the
+    // page. Their names are not in visual order, so grouping them by number
+    // files spells under the wrong level.
+    const pageRefs = pdfDoc.getPages().map((page) => page.ref);
+    const spellSlots = [];
+    const preparedCheckboxes = [];
     for (const [fieldName, field] of fieldMap.entries()) {
-      if (fieldName.startsWith('Spells 10') && fieldName.length >= 11) {
-        const fieldNum = parseInt(fieldName.replace('Spells 10', ''));
-        if (!isNaN(fieldNum)) {
-          allSpellFields.push({ name: fieldName, field, num: fieldNum });
-        }
-      }
+      const isSlot = fieldName.startsWith('Spells 10') && fieldName.length >= 11;
+      // By type, not by name: the sheet's prepared boxes are named across three
+      // unrelated runs ("Check Box 251", "Check Box 30xx", "Check Box 31xx"),
+      // so any name pattern silently drops rows. Pairing is by position below,
+      // which also keeps checkboxes from other pages out of it.
+      const isCheckbox = !isSlot && typeof field.check === 'function';
+      if (!isSlot && !isCheckbox) continue;
+      const position = widgetPosition(field, pageRefs);
+      if (!position) continue;
+      (isSlot ? spellSlots : preparedCheckboxes).push({ name: fieldName, field, ...position });
     }
 
-    // Sort spell fields by their number
-    allSpellFields.sort((a, b) => a.num - b.num);
+    const levelBlocks = groupSlotsIntoBlocks(spellSlots);
+    const levelName = (level) =>
+      level === 0
+        ? 'Cantrips'
+        : `${level}${level === 1 ? 'st' : level === 2 ? 'nd' : level === 3 ? 'rd' : 'th'}`;
 
-    // Checkboxes for prepared spells: Check Box 3010-3019 = cantrips, 3020-3029 = 1st, etc.
-    // Spell field nums (14-23, 24-33...) are offset by +4 from checkbox nums (10-19, 20-29...)
-    const allCheckboxFields = [];
-    for (const [fieldName, field] of fieldMap.entries()) {
-      if (fieldName.startsWith('Check Box 30') && fieldName.length >= 13) {
-        const fieldNum = parseInt(fieldName.replace('Check Box 30', ''));
-        if (!isNaN(fieldNum) && fieldNum >= 10) {
-          allCheckboxFields.push({ name: fieldName, field, num: fieldNum });
-        }
-      }
-    }
-    allCheckboxFields.sort((a, b) => a.num - b.num);
-
-    // Map spell fields by level - "Spells 1014"-1023 = cantrips, 1024-1033 = 1st, etc.
-    const spellsPerLevel = 10;
-    const cantripStartFieldNum = 14;
-    const checkboxOffsetFromSpell = 4; // checkbox num 10 aligns with spell num 14
-
-    let filledCount = 0;
-
-    // Fill spells level by level (0=cantrips, then 1-9)
     for (let level = 0; level <= 9; level++) {
       const levelSpells = spellsByLevel[level] || [];
+      const slots = levelBlocks[level] || [];
       if (levelSpells.length === 0) continue;
 
-      // Cantrips at 14-23, 1st at 24-33, 2nd at 34-43, etc.
-      const levelStartFieldNum = cantripStartFieldNum + level * spellsPerLevel;
-      const levelEndFieldNum = levelStartFieldNum + spellsPerLevel - 1;
-      const checkboxStartNum = levelStartFieldNum - checkboxOffsetFromSpell;
-      const checkboxEndNum = levelEndFieldNum - checkboxOffsetFromSpell;
-
-      const levelSpellFields = allSpellFields.filter(
-        (f) => f.num >= levelStartFieldNum && f.num <= levelEndFieldNum
-      );
-      const levelCheckboxFields = allCheckboxFields.filter(
-        (f) => f.num >= checkboxStartNum && f.num <= checkboxEndNum
-      );
-
-      // Fill spells for this level
-      const maxSpellsForLevel = Math.min(levelSpells.length, levelSpellFields.length);
-      for (let i = 0; i < maxSpellsForLevel; i++) {
-        const spellField = levelSpellFields[i];
+      for (let i = 0; i < Math.min(levelSpells.length, slots.length); i++) {
+        const slot = slots[i];
         const spell = levelSpells[i];
+        if (!spell?.name) continue;
 
-        if (spellField && spell && spell.name) {
-          try {
-            spellField.field.setText(spell.name);
-            filledCount++;
+        try {
+          slot.field.setText(spell.name);
+        } catch (e) {
+          console.warn(`⚠️  Could not fill spell field ${slot.name}: ${e.message}`);
+          continue;
+        }
 
-            // If there's a corresponding checkbox and the spell is prepared, check it
-            if (i < levelCheckboxFields.length) {
-              const checkboxField = levelCheckboxFields[i];
-              const isPrepared = spell.prepared || spell.alwaysPrepared;
-              if (isPrepared && checkboxField) {
-                try {
-                  // Try to check the checkbox
-                  if (checkboxField.field.check) {
-                    checkboxField.field.check();
-                  } else if (
-                    checkboxField.field.setValue &&
-                    typeof checkboxField.field.setValue === 'function'
-                  ) {
-                    checkboxField.field.setValue('Yes');
-                  }
-                } catch (e) {
-                  console.debug(
-                    `Could not check prepared box for spell ${spell.name}: ${e.message}`
-                  );
-                }
-              }
-            }
-          } catch (e) {
-            console.warn(`⚠️  Could not fill spell field ${spellField.name}: ${e.message}`);
+        // Cantrips are always available and have no checkbox on the sheet.
+        if (!(spell.prepared || spell.alwaysPrepared)) continue;
+        const checkbox = checkboxForRow(slot, preparedCheckboxes);
+        if (!checkbox) continue;
+        try {
+          if (typeof checkbox.field.check === 'function') {
+            checkbox.field.check();
+          } else if (typeof checkbox.field.setValue === 'function') {
+            checkbox.field.setValue('Yes');
           }
+        } catch (e) {
+          console.debug(`Could not check prepared box for spell ${spell.name}: ${e.message}`);
         }
       }
 
-      if (levelSpells.length > levelSpellFields.length) {
+      if (levelSpells.length > slots.length) {
         console.warn(
-          `⚠️  Level ${level === 0 ? 'Cantrips' : `${level}${level === 1 ? 'st' : level === 2 ? 'nd' : level === 3 ? 'rd' : 'th'}`}: ${levelSpellFields.length} fields available but ${levelSpells.length} spells`
+          `⚠️  ${levelName(level)}: ${slots.length} slots on the sheet but ${levelSpells.length} spells`
         );
       }
     }
 
-    const totalFieldsAvailable = allSpellFields.length;
-    if (sortedSpells.length > totalFieldsAvailable) {
+    if (sortedSpells.length > spellSlots.length) {
       console.warn(
-        `⚠️  Only ${totalFieldsAvailable} spell fields available, but ${sortedSpells.length} spells to fill`
+        `⚠️  Only ${spellSlots.length} spell slots available, but ${sortedSpells.length} spells to fill`
       );
     }
 
@@ -886,18 +1086,16 @@ export const fillCharacterSheetAndSave = async (
 
   const featTraitsField = fieldMap.get('Feat+Traits');
   if (featuresField && featuresTraitsParts.length > 0) {
-    const featuresFullText = featuresTraitsParts.join('\n');
-    const { primary, overflow } = splitForOverflow(featuresFullText, 2000);
-    try {
-      featuresField.setText(primary);
-      if (overflow && featTraitsField) {
-        featTraitsField.setText(overflow);
-      } else {
-      }
-    } catch (e) {
-      console.error(`❌ Could not fill Features/Traits: ${e.message}`);
-      console.error(`   Field type: ${featuresField.constructor.name}`);
-      console.error(`   Field name: "${foundFieldName}"`);
+    const { dropped } = fillPairedBoxes(
+      [featuresField, featTraitsField],
+      featuresTraitsParts,
+      appearanceFont,
+      preSizedFields
+    );
+    if (dropped > 0) {
+      console.warn(
+        `⚠️  ${dropped} feature line(s) did not fit the sheet even at the smallest readable size`
+      );
     }
   } else if (featuresTraitsParts.length > 0) {
     console.warn(
@@ -915,9 +1113,9 @@ export const fillCharacterSheetAndSave = async (
 
   // Size every filled field to its own box. Done in one pass at the end so it
   // covers every field above, whichever branch happened to fill it.
-  const appearanceFont = await pdfDoc.embedFont(StandardFonts.Helvetica);
   for (const field of fields) {
     if (typeof field.getText !== 'function' || typeof field.setFontSize !== 'function') continue;
+    if (preSizedFields.has(field.getName())) continue;
 
     let text;
     try {

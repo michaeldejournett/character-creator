@@ -13,7 +13,12 @@
 export function truncateForPDF(text, maxLen = 400) {
   if (!text || typeof text !== 'string') return '';
   if (text.length <= maxLen) return text;
-  return text.substring(0, maxLen - 3) + '...';
+  // Cut between words: "...invariably insulting oth..." reads as a broken
+  // export, where a clean word boundary reads as an intentional trim.
+  const head = text.substring(0, maxLen - 3);
+  const lastBreak = head.search(/\s\S*$/);
+  const body = lastBreak > (maxLen - 3) * 0.5 ? head.slice(0, lastBreak) : head;
+  return body.replace(/[\s,;:]+$/, '') + '...';
 }
 
 /**

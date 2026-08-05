@@ -27,6 +27,7 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:e2e": "playwright test",
-    "test:e2e:ui": "playwright test --ui"
+    "test:e2e:ui": "playwright test --ui",
+    "pdf": "node scripts/pdf-harness/index.mjs"
   }
 }

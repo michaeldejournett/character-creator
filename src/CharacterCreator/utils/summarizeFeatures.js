@@ -198,6 +198,27 @@ function splitIntoSentenceChunks(text, maxWordsPerChunk = MAX_WORDS_INPUT) {
 }
 
 /**
+ * Cut to a length without slicing a word in half. A hard slice leaves the sheet
+ * reading "and you can use th", which looks like data loss rather than a
+ * summary. Falls back to a hard cut when the last word boundary is so early
+ * that honouring it would throw most of the allowance away.
+ * @param {string} text
+ * @param {number} maxChars
+ * @returns {string}
+ */
+export function truncateAtWord(text, maxChars) {
+  if (!text || typeof text !== 'string') return '';
+  const trimmed = text.trim();
+  if (trimmed.length <= maxChars) return trimmed;
+
+  const room = Math.max(1, maxChars - 1); // leave space for the ellipsis
+  const head = trimmed.slice(0, room);
+  const lastBreak = head.search(/\s\S*$/);
+  const body = lastBreak > room * 0.5 ? head.slice(0, lastBreak) : head;
+  return `${body.replace(/[\s,;:]+$/, '')}…`;
+}
+
+/**
  * Extractive summary tuned for D&D 5e traits/features.
  * D&D text often uses ***Trait Name.*** Description. We preserve trait headings
  * and take the first sentence of each, or first N sentences for plain text.
@@ -225,19 +246,19 @@ export function extractiveSummary(text, maxChars = 300) {
       if (parts.join(' ').length >= maxChars) break;
     }
     const result = parts.join(' ').trim();
-    return result.length <= maxChars ? result : result.slice(0, maxChars).trim();
+    return result.length <= maxChars ? result : truncateAtWord(result, maxChars);
   }
 
   // Plain text: first 2-3 sentences
   const sentences = trimmed.split(/(?<=[.!?])\s+/).filter(Boolean);
-  if (sentences.length <= 2) return trimmed.slice(0, maxChars).trim();
+  if (sentences.length <= 2) return truncateAtWord(trimmed, maxChars);
   let result = '';
   for (const s of sentences) {
     if ((result + ' ' + s).trim().length <= maxChars) {
       result = (result + ' ' + s).trim();
     } else break;
   }
-  return result || trimmed.slice(0, maxChars).trim();
+  return result || truncateAtWord(trimmed, maxChars);
 }
 
 export async function summarizeText(text) {

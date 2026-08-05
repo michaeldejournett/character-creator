@@ -5,3 +5,4 @@ dist/
 playwright-llm-cache/
 test-results/
 playwright-report/
+scripts/pdf-harness/out/
