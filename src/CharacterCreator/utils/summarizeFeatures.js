@@ -6,6 +6,100 @@
 const MIN_CHARS_TO_SUMMARIZE = 50;
 const MAX_WORDS_INPUT = 450;
 
+/**
+ * The SRD and Open5e spell trait headings several different ways
+ * (***Name.***, **_Name._**, ___Name.___). Rewrite them all to one canonical
+ * form so the trait-aware parsing below sees every heading, not just one style.
+ * @param {string} text
+ * @returns {string}
+ */
+export function normalizeTraitHeadings(text) {
+  if (!text || typeof text !== 'string') return '';
+  return text
+    .replace(/\*\*_([^_*]+?)_\*\*/g, '***$1***')
+    .replace(/_\*\*([^_*]+?)\*\*_/g, '***$1***')
+    .replace(/___([^_]+?)___/g, '***$1***');
+}
+
+/**
+ * Remove markdown emphasis markers. PDF form fields render literal text, so
+ * leftover asterisks and underscores would print as-is on the sheet.
+ * @param {string} text
+ * @returns {string}
+ */
+export function stripMarkdown(text) {
+  if (!text || typeof text !== 'string') return '';
+  return text
+    .replace(/\*\*\*([^*]+?)\*\*\*/g, '$1')
+    .replace(/\*\*([^*]+?)\*\*/g, '$1')
+    .replace(/\*([^*]+?)\*/g, '$1')
+    .replace(/___([^_]+?)___/g, '$1')
+    .replace(/__([^_]+?)__/g, '$1')
+    .replace(/(^|\s)_([^_]+?)_(?=\s|$|[.,;:!?])/g, '$1$2')
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim();
+}
+
+/**
+ * Drop a description's leading restatement of its own feature name, which the
+ * SRD includes as a heading. Without this the sheet reads
+ * "Dwarven Resilience: Dwarven Resilience. You have advantage...".
+ * Only strips when the name is followed by heading punctuation, so prose that
+ * happens to open with the name ("Darkvision lets you...") is left alone.
+ * @param {string} name
+ * @param {string} description
+ * @returns {string}
+ */
+export function dropLeadingNameRestatement(name, description) {
+  const body = stripMarkdown(description);
+  const plainName = stripMarkdown(name).replace(/\s+/g, ' ').replace(/[.:]+$/, '').trim();
+  if (!plainName || !body) return body;
+
+  const escaped = plainName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const heading = new RegExp(`^${escaped}\\s*[.:\\u2013\\u2014-](?:\\s+|$)`, 'i');
+  return body.replace(heading, '').trim();
+}
+
+/**
+ * Drop repeated sentences while preserving order. Feature lists routinely
+ * restate boilerplate (for example the same "you regain all expended uses on a
+ * long rest" clause) once per level a feature was granted at.
+ * @param {string} text
+ * @returns {string}
+ */
+export function dedupeSentences(text) {
+  if (!text || typeof text !== 'string') return '';
+  const sentences = text.split(/(?<=[.!?])\s+/);
+  const seen = new Set();
+  const kept = [];
+  for (const sentence of sentences) {
+    const trimmed = sentence.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase().replace(/\s+/g, ' ').replace(/[^a-z0-9 ]/g, '');
+    if (key && seen.has(key)) continue;
+    if (key) seen.add(key);
+    kept.push(trimmed);
+  }
+  return kept.join(' ');
+}
+
+/**
+ * Build the single line the character sheet shows for one feature:
+ * "Name (Level N): description", with the name printed exactly once.
+ * @param {{name?: string, description?: string, level?: number|string}} feature
+ * @param {{ includeLevel?: boolean }} [options]
+ * @returns {string}
+ */
+export function composeFeatureLine(feature, { includeLevel = false } = {}) {
+  if (!feature?.name) return '';
+  const name = stripMarkdown(feature.name).trim();
+  let line = name;
+  if (includeLevel && feature.level) line += ` (Level ${feature.level})`;
+
+  const body = dedupeSentences(dropLeadingNameRestatement(name, feature.description || ''));
+  return body ? `${line}: ${body}` : line;
+}
+
 
 /**
  * Split D&D text into chunks, preferring trait boundaries (***Trait Name.***).
@@ -16,7 +110,7 @@ const MAX_WORDS_INPUT = 450;
  */
 function splitIntoChunks(text, maxWordsPerChunk = MAX_WORDS_INPUT) {
   if (!text || typeof text !== 'string') return [];
-  const trimmed = text.trim();
+  const trimmed = normalizeTraitHeadings(text).trim();
   if (!trimmed) return [];
 
   // D&D format: ***Trait A.*** desc A. ***Trait B.*** desc B. -> chunk each trait
@@ -114,7 +208,7 @@ function splitIntoSentenceChunks(text, maxWordsPerChunk = MAX_WORDS_INPUT) {
  */
 export function extractiveSummary(text, maxChars = 300) {
   if (!text || typeof text !== 'string') return '';
-  const trimmed = text.trim();
+  const trimmed = normalizeTraitHeadings(text).trim();
   if (trimmed.length <= maxChars) return trimmed;
 
   // D&D format: ***Trait Name.*** Description. Split yields [preamble, name1, desc1, name2, desc2, ...]

@@ -1,13 +1,109 @@
 // D&D 5e PDF Export Utilities
 
-import { PDFDocument } from 'pdf-lib';
+import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { truncateForPDF, splitForOverflow } from './sampleCharacter.js';
-import { summarizeSection } from './summarizeFeatures.js';
+import { summarizeSection, composeFeatureLine, stripMarkdown } from './summarizeFeatures.js';
 import { deduplicateFeaturesByName } from './apiDataTransformers.js';
 import { getModifier } from './calculations.js';
 import { getProficiencyBonus } from './calculations.js';
 import { getSpellSlots } from './calculations.js';
 import { calculateAttackBonus, calculateDamage } from './weaponHelpers.js';
+
+// Text sizing bounds for form fields. A single global size can't serve both
+// the 14pt-wide modifier boxes and the full-page Features area.
+const MAX_FIELD_FONT_SIZE = 9;
+const MIN_FIELD_FONT_SIZE = 5;
+const FIELD_PADDING_X = 2;
+const FIELD_PADDING_Y = 2;
+const LINE_HEIGHT_RATIO = 1.15;
+
+/** Wrap text to a pixel width the way the PDF viewer will. */
+function wrapLines(text, font, size, availableWidth) {
+  const lines = [];
+  for (const paragraph of String(text).split('\n')) {
+    if (!paragraph.trim()) {
+      lines.push('');
+      continue;
+    }
+    let current = '';
+    for (const word of paragraph.split(/\s+/).filter(Boolean)) {
+      const candidate = current ? `${current} ${word}` : word;
+      if (current && font.widthOfTextAtSize(candidate, size) > availableWidth) {
+        lines.push(current);
+        current = word;
+      } else {
+        current = candidate;
+      }
+    }
+    lines.push(current);
+  }
+  return lines;
+}
+
+/**
+ * Read the font size the template asked for, or 0 when the field is set to
+ * auto-size. The template deliberately uses large type in the ability-score
+ * and hit-point boxes, so that intent is the ceiling rather than one global
+ * size for the whole sheet.
+ */
+export function readTemplateFontSize(field) {
+  try {
+    const da = field.acroField.getDefaultAppearance() || '';
+    const match = da.match(/\/\S+\s+([\d.]+)\s+Tf/);
+    const size = match ? parseFloat(match[1]) : 0;
+    return Number.isFinite(size) && size > 0 ? size : 0;
+  } catch (e) {
+    return 0;
+  }
+}
+
+/**
+ * Find the largest font size at which the text fits inside the field's box,
+ * starting from the template's own size. If it will not fit even at the
+ * smallest readable size, the text is trimmed — overflowing text is drawn
+ * outside the field and is invisible when printed, so a visible ellipsis is
+ * the better failure.
+ * @returns {{ size: number, text: string }}
+ */
+export function fitFieldText(text, font, { width, height, multiline, maxSize }) {
+  const availableWidth = Math.max(1, width - FIELD_PADDING_X * 2);
+  const availableHeight = Math.max(1, height - FIELD_PADDING_Y);
+
+  // Auto-sized single-line boxes take their ceiling from the box height, which
+  // is what makes the big "20" in a STRENGTH box stay big.
+  const ceiling =
+    maxSize > 0
+      ? maxSize
+      : multiline
+        ? MAX_FIELD_FONT_SIZE
+        : Math.max(MIN_FIELD_FONT_SIZE, Math.min(28, availableHeight / LINE_HEIGHT_RATIO));
+
+  for (let size = ceiling; size >= MIN_FIELD_FONT_SIZE; size -= 0.5) {
+    if (!multiline) {
+      if (font.widthOfTextAtSize(text, size) <= availableWidth) return { size, text };
+      continue;
+    }
+    const lines = wrapLines(text, font, size, availableWidth);
+    if (lines.length * size * LINE_HEIGHT_RATIO <= availableHeight) return { size, text };
+  }
+
+  const size = MIN_FIELD_FONT_SIZE;
+  if (!multiline) {
+    let truncated = text;
+    while (
+      truncated.length > 1 &&
+      font.widthOfTextAtSize(`${truncated}…`, size) > availableWidth
+    ) {
+      truncated = truncated.slice(0, -1);
+    }
+    return { size, text: truncated.length < text.length ? `${truncated}…` : text };
+  }
+
+  const maxLines = Math.max(1, Math.floor(availableHeight / (size * LINE_HEIGHT_RATIO)));
+  const lines = wrapLines(text, font, size, availableWidth);
+  if (lines.length <= maxLines) return { size, text };
+  return { size, text: `${lines.slice(0, maxLines).join('\n')}…` };
+}
 
 // Core: fill character sheet and return PDF bytes. Pass template bytes for Node/standalone use.
 export const fillCharacterSheetAndSave = async (
@@ -37,16 +133,11 @@ export const fillCharacterSheetAndSave = async (
     fieldMap.set(field.getName(), field);
   });
 
-  // Set fixed font size on all text fields so text doesn't auto-shrink
-  const FIXED_FONT_SIZE = 9;
+  // Record what size the template asked for before anything is written, so the
+  // fitting pass at the end can shrink from that size rather than override it.
+  const templateFontSizes = new Map();
   fields.forEach((field) => {
-    if (typeof field.setFontSize === 'function') {
-      try {
-        field.setFontSize(FIXED_FONT_SIZE);
-      } catch (e) {
-        // Template field may lack default appearance - skip
-      }
-    }
+    templateFontSizes.set(field.getName(), readTemplateFontSize(field));
   });
 
   // Clear all weapon/spell name fields first
@@ -730,57 +821,19 @@ export const fillCharacterSheetAndSave = async (
     summarizedFeats = dedup(character.feats);
   }
 
-  if (summarizedRaceTraits.length > 0) {
-    featuresTraitsParts.push('RACE TRAITS:');
-    summarizedRaceTraits.forEach((trait) => {
-      if (trait?.name) {
-        let traitText = trait.name;
-        if (trait.description) {
-          traitText += `: ${trait.description}`;
-        }
-        featuresTraitsParts.push(traitText);
-      }
-    });
+  const pushFeatureGroup = (heading, items, { includeLevel = false } = {}) => {
+    if (!items || items.length === 0) return;
+    const lines = items.map((item) => composeFeatureLine(item, { includeLevel })).filter(Boolean);
+    if (lines.length === 0) return;
+    featuresTraitsParts.push(heading);
+    featuresTraitsParts.push(...lines);
     featuresTraitsParts.push('');
-  }
+  };
 
-  if (summarizedClassFeatures.length > 0) {
-    featuresTraitsParts.push('CLASS FEATURES:');
-    summarizedClassFeatures.forEach((feature) => {
-      if (feature?.name) {
-        let featureText = feature.name;
-        if (feature.level) featureText += ` (Level ${feature.level})`;
-        if (feature.description) featureText += `: ${feature.description}`;
-        featuresTraitsParts.push(featureText);
-      }
-    });
-    featuresTraitsParts.push('');
-  }
-
-  if (summarizedSubclassFeatures.length > 0) {
-    featuresTraitsParts.push('SUBCLASS FEATURES:');
-    summarizedSubclassFeatures.forEach((feature) => {
-      if (feature?.name) {
-        let featureText = feature.name;
-        if (feature.level) featureText += ` (Level ${feature.level})`;
-        if (feature.description) featureText += `: ${feature.description}`;
-        featuresTraitsParts.push(featureText);
-      }
-    });
-    featuresTraitsParts.push('');
-  }
-
-  if (summarizedFeats.length > 0) {
-    featuresTraitsParts.push('FEATS:');
-    summarizedFeats.forEach((feat) => {
-      if (feat?.name) {
-        let featText = feat.name;
-        if (feat.description) featText += `: ${feat.description}`;
-        featuresTraitsParts.push(featText);
-      }
-    });
-    featuresTraitsParts.push('');
-  }
+  pushFeatureGroup('RACE TRAITS:', summarizedRaceTraits);
+  pushFeatureGroup('CLASS FEATURES:', summarizedClassFeatures, { includeLevel: true });
+  pushFeatureGroup('SUBCLASS FEATURES:', summarizedSubclassFeatures, { includeLevel: true });
+  pushFeatureGroup('FEATS:', summarizedFeats);
 
   if (character.featuresAndTraits && character.featuresAndTraits.trim()) {
     featuresTraitsParts.push('CUSTOM FEATURES & TRAITS:');
@@ -788,7 +841,7 @@ export const fillCharacterSheetAndSave = async (
       await summarizeForPdf([{ description: character.featuresAndTraits }])
     )[0];
     const customText = customSummary?.description ?? character.featuresAndTraits;
-    featuresTraitsParts.push(customText);
+    featuresTraitsParts.push(stripMarkdown(customText));
   }
 
   // Try common field names for features/traits
@@ -858,6 +911,52 @@ export const fillCharacterSheetAndSave = async (
       }
     }
   } else {
+  }
+
+  // Size every filled field to its own box. Done in one pass at the end so it
+  // covers every field above, whichever branch happened to fill it.
+  const appearanceFont = await pdfDoc.embedFont(StandardFonts.Helvetica);
+  for (const field of fields) {
+    if (typeof field.getText !== 'function' || typeof field.setFontSize !== 'function') continue;
+
+    let text;
+    try {
+      text = field.getText();
+    } catch (e) {
+      continue;
+    }
+    if (!text || !text.trim()) continue;
+
+    const widget = field.acroField.getWidgets()[0];
+    if (!widget) continue;
+
+    try {
+      const { width, height } = widget.getRectangle();
+      const multiline = typeof field.isMultiline === 'function' && field.isMultiline();
+      const fitted = fitFieldText(text, appearanceFont, {
+        width,
+        height,
+        multiline,
+        maxSize: templateFontSizes.get(field.getName()) || 0,
+      });
+      if (fitted.text !== text) field.setText(fitted.text);
+      try {
+        field.setFontSize(fitted.size);
+      } catch (e) {
+        // Some template fields carry no default appearance for setFontSize to
+        // edit; give them one so they size with everything else instead of
+        // falling back to pdf-lib's auto-fit, which reads far too large here.
+        field.acroField.setDefaultAppearance(`/Helv ${fitted.size} Tf 0 g`);
+      }
+    } catch (e) {
+      // Field without a usable widget rectangle
+    }
+  }
+
+  try {
+    form.updateFieldAppearances(appearanceFont);
+  } catch (e) {
+    // Fall back to pdf-lib's own appearance pass during save
   }
 
   const pdfBytes = await pdfDoc.save();
