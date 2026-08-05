@@ -4,6 +4,8 @@
  * Bounded to MAX_ENTRIES entries; evicts oldest on overflow.
  */
 
+import { cleanSummary } from './summaryFormat';
+
 const STORAGE_KEY = 'dnd5e_llm_summary_cache_v1';
 const MAX_ENTRIES = 500;
 
@@ -48,7 +50,10 @@ export function getCached(key) {
   store.order.push(key);
   save(store);
 
-  return entry.summary;
+  // Clean on read, not just on write: entries cached before this formatting
+  // existed still hold the model's raw repeated bullets, and callers read this
+  // cache directly rather than always going through the summarizer.
+  return cleanSummary(entry.summary);
 }
 
 export function setCached(key, summary) {
