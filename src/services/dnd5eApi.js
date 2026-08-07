@@ -12,14 +12,49 @@ const SRD_API_BASE_URL = 'https://www.dnd5eapi.co/api/2014';
 
 const FETCH_TIMEOUT_MS = 25000;
 
+// Browsers allow roughly six connections per host. Issuing more than that does
+// not make anything arrive sooner — the extra requests queue inside the browser
+// where this module cannot see them, and their abort timers run down while they
+// wait. Holding the limit here means a request's timeout measures the request
+// rather than the length of the queue in front of it.
+const MAX_IN_FLIGHT = 6;
+
+let inFlight = 0;
+const waiting = { interactive: [], background: [] };
+
+function pump() {
+  while (inFlight < MAX_IN_FLIGHT) {
+    // Whatever the user is waiting on goes ahead of bulk prefetching. Without
+    // this, choosing a race queues behind a hundred background detail fetches
+    // and is aborted by its own timeout before it is ever sent.
+    const next = waiting.interactive.shift() || waiting.background.shift();
+    if (!next) return;
+    inFlight++;
+    next();
+  }
+}
+
+function acquireSlot(priority) {
+  return new Promise((resolve) => {
+    (waiting[priority] || waiting.background).push(resolve);
+    pump();
+  });
+}
+
 /**
- * fetch with an abort timeout so a hung API request can never block the
- * app indefinitely.
+ * fetch with an abort timeout so a hung API request can never block the app
+ * indefinitely, and with a concurrency slot so it is not sitting in the
+ * browser's own queue while that timeout runs down.
  */
-function fetchWithTimeout(url) {
+async function fetchWithTimeout(url, { priority = 'background' } = {}) {
+  await acquireSlot(priority);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
-  return fetch(url, { signal: controller.signal }).finally(() => clearTimeout(timer));
+  try {
+    return await fetch(url, { signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**
@@ -28,14 +63,14 @@ function fetchWithTimeout(url) {
  * stale cache as a last resort. 4xx responses are treated as authoritative
  * (no retry, no stale fallback) so intentional 404 probes stay cheap.
  */
-async function cachedFetch(url, { label }) {
+async function cachedFetch(url, { label, priority = 'background' }) {
   const cached = await cacheGet(url);
   if (cached) return cached;
 
   let lastError;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const response = await fetchWithTimeout(url);
+      const response = await fetchWithTimeout(url, { priority });
       if (!response.ok) {
         const err = new Error(`${label} request failed: ${response.status} ${response.statusText}`);
         err.status = response.status;
@@ -44,12 +79,17 @@ async function cachedFetch(url, { label }) {
         lastError = err;
         continue;
       }
+      // Read the body before giving the slot up: until it is drained the
+      // connection is still busy, so releasing early would overshoot the limit.
       const json = await response.json();
       cacheSet(url, json);
       return json;
     } catch (error) {
       if (error.status >= 400 && error.status < 500) throw error;
       lastError = error;
+    } finally {
+      inFlight--;
+      pump();
     }
   }
 
@@ -68,11 +108,11 @@ async function cachedFetch(url, { label }) {
  * Responses are cached in IndexedDB — Open5e list queries take multiple
  * seconds, but the content is static.
  */
-async function fetchFromOpen5e(endpoint) {
+async function fetchFromOpen5e(endpoint, { priority } = {}) {
   try {
     // Pagination follows absolute `next` URLs, which must not be re-prefixed
     const requestUrl = endpoint.startsWith('http') ? endpoint : `${OPEN5E_BASE_URL}${endpoint}`;
-    return await cachedFetch(requestUrl, { label: 'Open5e API' });
+    return await cachedFetch(requestUrl, { label: 'Open5e API', priority });
   } catch (error) {
     if (error.status !== 404) console.error(`Error fetching from Open5e ${endpoint}:`, error);
     throw error;
@@ -82,14 +122,18 @@ async function fetchFromOpen5e(endpoint) {
 /**
  * Generic fetch function for SRD API with error handling
  */
-async function fetchFromSRD(endpoint) {
+async function fetchFromSRD(endpoint, { priority } = {}) {
   try {
-    return await cachedFetch(`${SRD_API_BASE_URL}${endpoint}`, { label: 'SRD API' });
+    return await cachedFetch(`${SRD_API_BASE_URL}${endpoint}`, { label: 'SRD API', priority });
   } catch (error) {
     if (error.status !== 404) console.error(`Error fetching from SRD API ${endpoint}:`, error);
     throw error;
   }
 }
+
+// Requests a person is sitting and waiting for, as opposed to the bulk lists
+// and detail sweeps the app prefetches in the background.
+const INTERACTIVE = { priority: 'interactive' };
 
 function toAbsoluteOpen5eUrl(url) {
   return url.startsWith('http') ? url : `${OPEN5E_BASE_URL}${url}`;
@@ -163,34 +207,6 @@ async function fetchAllPagesOpen5e(endpoint, limit = 200) {
 }
 
 /**
- * Fire two async list fetches simultaneously and merge the results.
- * The source that resolves first forms the base; items from the other source
- * that aren't already present (by dedupeKey) are appended.
- *
- * @param {Promise<any[]>} open5ePromise
- * @param {Promise<any[]>} srdPromise
- * @param {string|Function} dedupeKey - object key name or function(item) => string
- */
-async function raceAndMerge(open5ePromise, srdPromise, dedupeKey = 'slug') {
-  const [o5e, srd] = await Promise.allSettled([open5ePromise, srdPromise]);
-  const o5eItems = o5e.status === 'fulfilled' ? (o5e.value || []) : [];
-  const srdItems = srd.status === 'fulfilled' ? (srd.value || []) : [];
-
-  if (!o5eItems.length) return srdItems;
-  if (!srdItems.length) return o5eItems;
-
-  const keyOf = typeof dedupeKey === 'function'
-    ? dedupeKey
-    : (item) => item[dedupeKey] || item.name || item.index || '';
-  const seen = new Set(o5eItems.map(keyOf));
-  const extras = srdItems.filter((item) => {
-    const k = keyOf(item);
-    return k && !seen.has(k);
-  });
-  return [...o5eItems, ...extras];
-}
-
-/**
  * Fetch all classes from Open5e (more content)
  * Returns: Array of class objects with archetypes (subclasses) embedded
  */
@@ -205,53 +221,46 @@ export async function fetchClasses() {
  * Returns: Full class object with proficiencies, archetypes, etc.
  */
 export async function fetchClassDetails(classSlug) {
+  // Primary: Get from Open5e (has more subclasses)
+  const open5eClass = await fetchFromOpen5e(`/classes/${classSlug}/`, INTERACTIVE);
+
+  // Try to supplement with SRD API for better structured data (starting equipment, class levels)
   try {
-    // Primary: Get from Open5e (has more subclasses)
-    const open5eClass = await fetchFromOpen5e(`/classes/${classSlug}/`);
+    const srdClass = await fetchFromSRD(`/classes/${classSlug}`, INTERACTIVE);
 
-    // Try to supplement with SRD API for better structured data (starting equipment, class levels)
-    try {
-      const srdClass = await fetchFromSRD(`/classes/${classSlug}`);
-
-      // Merge: Use Open5e archetypes (more content) but SRD structured data
-      if (srdClass.starting_equipment && Array.isArray(srdClass.starting_equipment)) {
-        open5eClass.starting_equipment = srdClass.starting_equipment;
-      }
-      if (
-        srdClass.starting_equipment_options &&
-        Array.isArray(srdClass.starting_equipment_options)
-      ) {
-        open5eClass.starting_equipment_options = srdClass.starting_equipment_options;
-      }
-      if (
-        srdClass.class_levels &&
-        (Array.isArray(srdClass.class_levels) || typeof srdClass.class_levels === 'string')
-      ) {
-        // Handle SRD class_levels (may be URL or array)
-        if (typeof srdClass.class_levels === 'string') {
-          // Fetch the levels if it's a URL
-          try {
-            let levelsUrl = srdClass.class_levels
-              .replace(/^.*\/api\/\d+\//, '/')
-              .replace(/^.*\/api\//, '/');
-            if (!levelsUrl.startsWith('/')) levelsUrl = '/' + levelsUrl;
-            open5eClass.class_levels = await fetchFromSRD(levelsUrl);
-          } catch (err) {
-            console.warn(`Could not fetch class levels: ${err}`);
-          }
-        } else {
-          open5eClass.class_levels = srdClass.class_levels;
-        }
-      }
-    } catch (srdError) {
-      // SRD API doesn't have this class or failed - that's okay, use Open5e data
-      console.debug(`SRD API supplement failed for ${classSlug}, using Open5e data only`);
+    // Merge: Use Open5e archetypes (more content) but SRD structured data
+    if (srdClass.starting_equipment && Array.isArray(srdClass.starting_equipment)) {
+      open5eClass.starting_equipment = srdClass.starting_equipment;
     }
-
-    return open5eClass;
-  } catch (error) {
-    throw error;
+    if (srdClass.starting_equipment_options && Array.isArray(srdClass.starting_equipment_options)) {
+      open5eClass.starting_equipment_options = srdClass.starting_equipment_options;
+    }
+    if (
+      srdClass.class_levels &&
+      (Array.isArray(srdClass.class_levels) || typeof srdClass.class_levels === 'string')
+    ) {
+      // Handle SRD class_levels (may be URL or array)
+      if (typeof srdClass.class_levels === 'string') {
+        // Fetch the levels if it's a URL
+        try {
+          let levelsUrl = srdClass.class_levels
+            .replace(/^.*\/api\/\d+\//, '/')
+            .replace(/^.*\/api\//, '/');
+          if (!levelsUrl.startsWith('/')) levelsUrl = '/' + levelsUrl;
+          open5eClass.class_levels = await fetchFromSRD(levelsUrl);
+        } catch (err) {
+          console.warn(`Could not fetch class levels: ${err}`);
+        }
+      } else {
+        open5eClass.class_levels = srdClass.class_levels;
+      }
+    }
+  } catch (srdError) {
+    // SRD API doesn't have this class or failed - that's okay, use Open5e data
+    console.debug(`SRD API supplement failed for ${classSlug}, using Open5e data only`);
   }
+
+  return open5eClass;
 }
 
 /**
@@ -268,44 +277,40 @@ export async function fetchRaces() {
  * @param {string} raceSlug - The race slug
  */
 export async function fetchRaceDetails(raceSlug) {
+  // Try Open5e first - has more races from extended content (Tome of Heroes, etc.)
   try {
-    // Try Open5e first - has more races from extended content (Tome of Heroes, etc.)
-    try {
-      const open5eRace = await fetchFromOpen5e(`/races/${raceSlug}/`);
+    const open5eRace = await fetchFromOpen5e(`/races/${raceSlug}/`, INTERACTIVE);
 
-      // Try to supplement with SRD API for better structured traits if race exists in SRD
-      // Only try for common SRD races to avoid unnecessary 404s
-      const commonSRDRaces = [
-        'dragonborn',
-        'dwarf',
-        'elf',
-        'gnome',
-        'half-elf',
-        'half-orc',
-        'halfling',
-        'human',
-        'tiefling',
-      ];
-      if (commonSRDRaces.includes(raceSlug.toLowerCase())) {
-        try {
-          const srdRace = await fetchFromSRD(`/races/${raceSlug}`);
-          if (srdRace.traits && Array.isArray(srdRace.traits)) {
-            // SRD has structured traits array, use it
-            open5eRace.traits = srdRace.traits;
-          }
-        } catch (srdError) {
-          // SRD doesn't have this race or failed - that's okay, use Open5e data
-          // Don't log error for non-SRD races
+    // Try to supplement with SRD API for better structured traits if race exists in SRD
+    // Only try for common SRD races to avoid unnecessary 404s
+    const commonSRDRaces = [
+      'dragonborn',
+      'dwarf',
+      'elf',
+      'gnome',
+      'half-elf',
+      'half-orc',
+      'halfling',
+      'human',
+      'tiefling',
+    ];
+    if (commonSRDRaces.includes(raceSlug.toLowerCase())) {
+      try {
+        const srdRace = await fetchFromSRD(`/races/${raceSlug}`, INTERACTIVE);
+        if (srdRace.traits && Array.isArray(srdRace.traits)) {
+          // SRD has structured traits array, use it
+          open5eRace.traits = srdRace.traits;
         }
+      } catch (srdError) {
+        // SRD doesn't have this race or failed - that's okay, use Open5e data
+        // Don't log error for non-SRD races
       }
-
-      return open5eRace;
-    } catch (open5eError) {
-      // Open5e failed, try SRD as fallback
-      return await fetchFromSRD(`/races/${raceSlug}`);
     }
-  } catch (error) {
-    throw error;
+
+    return open5eRace;
+  } catch (open5eError) {
+    // Open5e failed, try SRD as fallback
+    return await fetchFromSRD(`/races/${raceSlug}`, INTERACTIVE);
   }
 }
 
@@ -351,20 +356,16 @@ export async function fetchSpellDetails(spellSlug) {
  * @param {string} backgroundSlug - The background slug
  */
 export async function fetchBackgroundDetails(backgroundSlug) {
+  // Try SRD API first for structured data (has starting_equipment array)
   try {
-    // Try SRD API first for structured data (has starting_equipment array)
-    try {
-      const srdBackground = await fetchFromSRD(`/backgrounds/${backgroundSlug}`);
-      // SRD has structured equipment, use it
-      return srdBackground;
-    } catch (srdError) {
-      // SRD doesn't have this background (non-SRD backgrounds like Taldorei)
-      // Fall back to Open5e
-      const open5eBackground = await fetchFromOpen5e(`/backgrounds/${backgroundSlug}/`);
-      return open5eBackground;
-    }
-  } catch (error) {
-    throw error;
+    const srdBackground = await fetchFromSRD(`/backgrounds/${backgroundSlug}`);
+    // SRD has structured equipment, use it
+    return srdBackground;
+  } catch (srdError) {
+    // SRD doesn't have this background (non-SRD backgrounds like Taldorei)
+    // Fall back to Open5e
+    const open5eBackground = await fetchFromOpen5e(`/backgrounds/${backgroundSlug}/`);
+    return open5eBackground;
   }
 }
 
@@ -530,7 +531,7 @@ export async function fetchProficiencyDetails(proficiencySlug) {
  */
 export async function fetchFeatureDetails(featureIndex) {
   try {
-    return await fetchFromSRD(`/features/${featureIndex}`);
+    return await fetchFromSRD(`/features/${featureIndex}`, INTERACTIVE);
   } catch (error) {
     // Features might not exist in SRD if they're subclass-specific
     // Return null if not found
@@ -545,7 +546,7 @@ export async function fetchFeatureDetails(featureIndex) {
  */
 export async function fetchTraitDetails(traitIndex) {
   try {
-    return await fetchFromSRD(`/traits/${traitIndex}`);
+    return await fetchFromSRD(`/traits/${traitIndex}`, INTERACTIVE);
   } catch (error) {
     return null;
   }
@@ -563,23 +564,6 @@ export async function fetchClassSpells(classSlug) {
     return classDetails?.spellcasting || null;
   } catch (error) {
     console.warn(`Could not fetch class spellcasting info for ${classSlug}:`, error);
-    return null;
-  }
-}
-
-/**
- * Get subclass spells (domain spells, expanded lists, etc.)
- * Uses SRD API subclass details which contain spells array
- * @param {string} subclassSlug - The subclass slug/index
- */
-export async function fetchSubclassSpells(subclassSlug) {
-  try {
-    // SRD API has subclass spells in the subclass details
-    // This will need to be called after we have subclass details
-    // For now, we'll extract from subclass details passed in
-    // This function is a placeholder - actual extraction happens in transformers
-    return null;
-  } catch (error) {
     return null;
   }
 }
@@ -1024,10 +1008,9 @@ export async function fetchFeats() {
     fetchFromSRD('/feats'),
   ]);
 
-  const open5eFeats = open5eFeatsResult.status === 'fulfilled' ? (open5eFeatsResult.value || []) : [];
-  const srdFeatRefs = srdFeatsResult.status === 'fulfilled'
-    ? ((srdFeatsResult.value?.results || []).slice(0, 50))
-    : [];
+  const open5eFeats = open5eFeatsResult.status === 'fulfilled' ? open5eFeatsResult.value || [] : [];
+  const srdFeatRefs =
+    srdFeatsResult.status === 'fulfilled' ? (srdFeatsResult.value?.results || []).slice(0, 50) : [];
 
   // Collect slugs for new feats (not in hardcoded list) from both sources
   const newFeatSlugs = new Map(); // slug -> name (for display if detail fetch fails)
@@ -1036,7 +1019,11 @@ export async function fetchFeats() {
     const slug = open5eFeat.slug || open5eFeat.name?.toLowerCase().replace(/\s+/g, '-') || '';
     const id = slug.toLowerCase();
     if (!featMap.has(id) && open5eFeat.name) {
-      newFeatSlugs.set(slug, { name: open5eFeat.name, desc: open5eFeat.desc || open5eFeat.description || '', source: 'open5e' });
+      newFeatSlugs.set(slug, {
+        name: open5eFeat.name,
+        desc: open5eFeat.desc || open5eFeat.description || '',
+        source: 'open5e',
+      });
     }
   }
   for (const featRef of srdFeatRefs) {
@@ -1047,11 +1034,18 @@ export async function fetchFeats() {
     }
   }
 
-  // Fetch all new feat details in parallel (batched to avoid flooding)
+  // Feat details are fetched one batch at a time. Firing all of them at once —
+  // which is what this did despite the comment — puts a hundred-odd requests
+  // ahead of whatever the user does next.
   const slugEntries = Array.from(newFeatSlugs.entries());
-  const detailResults = await Promise.allSettled(
-    slugEntries.map(([slug]) => fetchFeatDetails(slug))
-  );
+  const detailResults = [];
+  const FEAT_BATCH = 6;
+  for (let i = 0; i < slugEntries.length; i += FEAT_BATCH) {
+    const batch = slugEntries.slice(i, i + FEAT_BATCH);
+    detailResults.push(
+      ...(await Promise.allSettled(batch.map(([slug]) => fetchFeatDetails(slug))))
+    );
+  }
 
   for (let i = 0; i < slugEntries.length; i++) {
     const [slug, fallback] = slugEntries[i];

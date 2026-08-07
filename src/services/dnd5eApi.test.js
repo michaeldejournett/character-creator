@@ -39,7 +39,8 @@ describe('Open5e pagination', () => {
         json: async () => ({
           count: 5,
           next: page === '3' ? null : `https://api.open5e.com/v1/races/?limit=2&page=${+page + 1}`,
-          results: page === '3' ? [{ name: `r${page}` }] : [{ name: `r${page}` }, { name: `r${page}b` }],
+          results:
+            page === '3' ? [{ name: `r${page}` }] : [{ name: `r${page}` }, { name: `r${page}b` }],
         }),
       });
     });

@@ -38,6 +38,11 @@ export const useAutoFeatures = (
   const prevSubclassRef = useRef(character.subclass);
   const prevLevelRef = useRef(character.level);
 
+  // One token per category. Changing race twice quickly starts two fetches with
+  // no guaranteed completion order, so each run claims a token and discards its
+  // own result if a later run has already claimed the same category.
+  const runTokens = useRef({ race: 0, class: 0, subclass: 0 });
+
   useEffect(() => {
     // Only run if race, class, subclass, or level actually changed
     if (
@@ -75,6 +80,14 @@ export const useAutoFeatures = (
         character.subclass &&
         fetchSubclassDetails &&
         typeof fetchSubclassDetails === 'function';
+
+      const claimed = {
+        race: needsRace ? ++runTokens.current.race : null,
+        class: needsClass ? ++runTokens.current.class : null,
+        subclass: needsSubclass ? ++runTokens.current.subclass : null,
+      };
+      const stillCurrent = (category) =>
+        claimed[category] === null || claimed[category] === runTokens.current[category];
 
       const racePromise = needsRace
         ? (async () => {
@@ -118,7 +131,12 @@ export const useAutoFeatures = (
               return [];
             }
           })()
-        : Promise.resolve(Array.isArray(character.raceTraits) ? character.raceTraits : []);
+        : // Not re-fetched this run. Resolving to the captured character's
+          // traits would write a stale value: picking a race and then a class
+          // starts two runs, and the class run would put back the empty list it
+          // captured before the race run finished, wiping the race traits. null
+          // means "leave whatever is in state alone".
+          Promise.resolve(raceChanged && !character.race ? [] : null);
 
       const classPromise = needsClass
         ? (async () => {
@@ -167,7 +185,7 @@ export const useAutoFeatures = (
               return [];
             }
           })()
-        : Promise.resolve(Array.isArray(character.classFeatures) ? character.classFeatures : []);
+        : Promise.resolve(classChanged && !character.class ? [] : null);
 
       const subclassPromise = needsSubclass
         ? (async () => {
@@ -222,13 +240,7 @@ export const useAutoFeatures = (
               return [];
             }
           })()
-        : Promise.resolve(
-            character.subclass
-              ? Array.isArray(character.subclassFeatures)
-                ? character.subclassFeatures
-                : []
-              : []
-          );
+        : Promise.resolve(character.subclass ? null : []);
 
       const [raceTraitsRaw, classFeaturesRaw, subclassFeaturesRaw] = await Promise.all([
         racePromise,
@@ -236,25 +248,19 @@ export const useAutoFeatures = (
         subclassPromise,
       ]);
 
-      // Deduplicate by name (e.g. Ability Score Improvement only once) - summarization happens at PDF export only
-      const raceTraits = deduplicateFeaturesByName(
-        Array.isArray(raceTraitsRaw) ? raceTraitsRaw : []
-      );
-      const classFeatures = deduplicateFeaturesByName(
-        Array.isArray(classFeaturesRaw) ? classFeaturesRaw : []
-      );
-      const subclassFeatures = deduplicateFeaturesByName(
-        Array.isArray(subclassFeaturesRaw) ? subclassFeaturesRaw : []
-      );
+      // Deduplicate by name (e.g. Ability Score Improvement only once).
+      // null is carried through: it means this run did not fetch that category.
+      // Summarization happens at PDF export only.
+      const dedupeOrKeep = (raw, category) =>
+        raw === null || !stillCurrent(category) ? null : deduplicateFeaturesByName(raw ?? []);
+      const raceTraits = dedupeOrKeep(raceTraitsRaw, 'race');
+      const classFeatures = dedupeOrKeep(classFeaturesRaw, 'class');
+      const subclassFeatures = dedupeOrKeep(subclassFeaturesRaw, 'subclass');
 
-      // Only update state if something actually changed
+      // Only update state if something actually changed. Each category is
+      // compared against live state rather than the character captured when
+      // this run started, so two overlapping runs cannot undo each other.
       setCharacter((prev) => {
-        const prevRaceTraits = Array.isArray(prev.raceTraits) ? prev.raceTraits : [];
-        const prevClassFeatures = Array.isArray(prev.classFeatures) ? prev.classFeatures : [];
-        const prevSubclassFeatures = Array.isArray(prev.subclassFeatures)
-          ? prev.subclassFeatures
-          : [];
-
         const safeStringify = (arr) => {
           try {
             return JSON.stringify(arr);
@@ -262,22 +268,25 @@ export const useAutoFeatures = (
             return '';
           }
         };
-        const raceTraitsChanged =
-          prevRaceTraits.length !== raceTraits.length ||
-          safeStringify(prevRaceTraits) !== safeStringify(raceTraits);
-        const classFeaturesChanged =
-          prevClassFeatures.length !== classFeatures.length ||
-          safeStringify(prevClassFeatures) !== safeStringify(classFeatures);
-        const subclassFeaturesChanged =
-          prevSubclassFeatures.length !== subclassFeatures.length ||
-          safeStringify(prevSubclassFeatures) !== safeStringify(subclassFeatures);
+        const resolve = (next, previous) => {
+          if (next === null) return { value: previous, changed: false };
+          const before = Array.isArray(previous) ? previous : [];
+          return {
+            value: next,
+            changed: before.length !== next.length || safeStringify(before) !== safeStringify(next),
+          };
+        };
 
-        if (raceTraitsChanged || classFeaturesChanged || subclassFeaturesChanged) {
+        const race = resolve(raceTraits, prev.raceTraits);
+        const cls = resolve(classFeatures, prev.classFeatures);
+        const subclass = resolve(subclassFeatures, prev.subclassFeatures);
+
+        if (race.changed || cls.changed || subclass.changed) {
           return {
             ...prev,
-            raceTraits,
-            classFeatures,
-            subclassFeatures,
+            raceTraits: race.value,
+            classFeatures: cls.value,
+            subclassFeatures: subclass.value,
           };
         }
         return prev;
