@@ -56,7 +56,8 @@ export const useAutoFeatures = (
     const isEmpty = (list) => !Array.isArray(list) || list.length === 0;
     const raceUnfilled = firstRun && !!character.race && isEmpty(character.raceTraits);
     const classUnfilled = firstRun && !!character.class && isEmpty(character.classFeatures);
-    const subclassUnfilled = firstRun && !!character.subclass && isEmpty(character.subclassFeatures);
+    const subclassUnfilled =
+      firstRun && !!character.subclass && isEmpty(character.subclassFeatures);
 
     // Only run if race, class, subclass, or level actually changed
     if (
