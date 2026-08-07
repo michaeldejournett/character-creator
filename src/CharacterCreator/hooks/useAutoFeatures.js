@@ -42,10 +42,27 @@ export const useAutoFeatures = (
   // no guaranteed completion order, so each run claims a token and discards its
   // own result if a later run has already claimed the same category.
   const runTokens = useRef({ race: 0, class: 0, subclass: 0 });
+  const firstRunRef = useRef(true);
 
   useEffect(() => {
+    const firstRun = firstRunRef.current;
+    firstRunRef.current = false;
+
+    // A restored save can carry a race or class whose features never arrived —
+    // the autosave lands as soon as the selection is made, which is before the
+    // fetch behind it finishes. Nothing has "changed" on that mount, so without
+    // filling the gap here the sheet exports an empty Features box for the rest
+    // of the session.
+    const isEmpty = (list) => !Array.isArray(list) || list.length === 0;
+    const raceUnfilled = firstRun && !!character.race && isEmpty(character.raceTraits);
+    const classUnfilled = firstRun && !!character.class && isEmpty(character.classFeatures);
+    const subclassUnfilled = firstRun && !!character.subclass && isEmpty(character.subclassFeatures);
+
     // Only run if race, class, subclass, or level actually changed
     if (
+      !raceUnfilled &&
+      !classUnfilled &&
+      !subclassUnfilled &&
       prevRaceRef.current === character.race &&
       prevClassRef.current === character.class &&
       prevSubclassRef.current === character.subclass &&
@@ -54,9 +71,9 @@ export const useAutoFeatures = (
       return;
     }
 
-    const raceChanged = prevRaceRef.current !== character.race;
-    const classChanged = prevClassRef.current !== character.class;
-    const subclassChanged = prevSubclassRef.current !== character.subclass;
+    const raceChanged = prevRaceRef.current !== character.race || raceUnfilled;
+    const classChanged = prevClassRef.current !== character.class || classUnfilled;
+    const subclassChanged = prevSubclassRef.current !== character.subclass || subclassUnfilled;
     const levelChanged = prevLevelRef.current !== character.level;
 
     prevRaceRef.current = character.race;

@@ -27,9 +27,9 @@ const rogueDetails = {
 };
 
 /** Renders the hook against real component state, the way the app uses it. */
-function renderWithState(fetchers) {
+function renderWithState(fetchers, startingCharacter = baseCharacter) {
   return renderHook(() => {
-    const [character, setCharacter] = useState(baseCharacter);
+    const [character, setCharacter] = useState(startingCharacter);
     useAutoFeatures(
       character,
       setCharacter,
@@ -145,6 +145,35 @@ describe('useAutoFeatures', () => {
       result.current.setCharacter((c) => ({ ...c, race: '' }));
     });
     await waitFor(() => expect(result.current.character.raceTraits).toHaveLength(0));
+  });
+
+  // A save can be written between choosing a race and the traits arriving, so a
+  // restored character legitimately starts with a race and an empty trait list.
+  // Nothing "changes" on that mount, so without an explicit backfill the sheet
+  // would export an empty Features box for the rest of the session.
+  it('backfills traits for a restored character that has a race but no traits', async () => {
+    const race = vi.fn().mockResolvedValue(dwarfDetails);
+    const { result } = renderWithState(
+      { race, class: vi.fn().mockResolvedValue(null) },
+      { ...baseCharacter, race: 'Dwarf', raceTraits: [] }
+    );
+
+    await waitFor(() => expect(result.current.character.raceTraits).toHaveLength(2));
+    expect(race).toHaveBeenCalledWith('Dwarf');
+  });
+
+  it('does not refetch on mount when the restored character already has traits', async () => {
+    const race = vi.fn().mockResolvedValue(dwarfDetails);
+    const restored = {
+      ...baseCharacter,
+      race: 'Dwarf',
+      raceTraits: [{ name: 'Darkvision', description: 'Sees in the dark.' }],
+    };
+    const { result } = renderWithState({ race, class: vi.fn().mockResolvedValue(null) }, restored);
+
+    await new Promise((r) => setTimeout(r, 50));
+    expect(race).not.toHaveBeenCalled();
+    expect(result.current.character.raceTraits).toHaveLength(1);
   });
 
   it('leaves race traits alone when only the level changes', async () => {
