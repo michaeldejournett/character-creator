@@ -90,10 +90,7 @@ export function fitFieldText(text, font, { width, height, multiline, maxSize }) 
   const size = MIN_FIELD_FONT_SIZE;
   if (!multiline) {
     let truncated = text;
-    while (
-      truncated.length > 1 &&
-      font.widthOfTextAtSize(`${truncated}…`, size) > availableWidth
-    ) {
+    while (truncated.length > 1 && font.widthOfTextAtSize(`${truncated}…`, size) > availableWidth) {
       truncated = truncated.slice(0, -1);
     }
     return { size, text: truncated.length < text.length ? `${truncated}…` : text };
@@ -359,10 +356,6 @@ export const fillCharacterSheetAndSave = async (
   // Get all form fields
   const fields = form.getFields();
 
-  // Log all field names for debugging
-  fields.forEach((field, index) => {});
-  const fieldNamesList = fields.map((f) => `"${f.getName()}"`).join(',\n');
-
   // Create a map of fields by name for quick lookup
   const fieldMap = new Map();
   fields.forEach((field) => {
@@ -441,7 +434,6 @@ export const fillCharacterSheetAndSave = async (
       try {
         field.setText(value.toString());
       } catch (e) {}
-    } else {
     }
   });
 
@@ -463,7 +455,6 @@ export const fillCharacterSheetAndSave = async (
         const modifierString = value >= 0 ? `+${value}` : `${value}`;
         field.setText(modifierString);
       } catch (e) {}
-    } else {
     }
   });
 
@@ -510,7 +501,6 @@ export const fillCharacterSheetAndSave = async (
         const modifierString = totalMod >= 0 ? `+${totalMod}` : `${totalMod}`;
         field.setText(modifierString);
       } catch (e) {}
-    } else {
     }
   });
 
@@ -625,7 +615,6 @@ export const fillCharacterSheetAndSave = async (
         const modifierString = totalMod >= 0 ? `+${totalMod}` : `${totalMod}`;
         field.setText(modifierString);
       } catch (e) {}
-    } else {
     }
   });
 
@@ -659,7 +648,6 @@ export const fillCharacterSheetAndSave = async (
           try {
             field.setText(slotCount.toString());
           } catch (e) {}
-        } else {
         }
       }
     } else {
@@ -673,15 +661,10 @@ export const fillCharacterSheetAndSave = async (
             try {
               field.setText(slots.toString());
             } catch (e) {}
-          } else {
           }
         }
       });
     }
-  } else if (
-    character.class &&
-    !['Fighter', 'Barbarian', 'Rogue', 'Monk'].includes(character.class)
-  ) {
   }
 
   // Fill Equipment field; overflow goes to Treasure
@@ -988,7 +971,6 @@ export const fillCharacterSheetAndSave = async (
         console.warn(`⚠️  Could not fill "Spells" field: ${e.message}`);
       }
     }
-  } else {
   }
 
   // Fill Features and Traits field - summarize all traits/features for PDF (fits limited space)
@@ -1053,35 +1035,24 @@ export const fillCharacterSheetAndSave = async (
     'Features & Traits',
   ];
   let featuresField = null;
-  let foundFieldName = null;
 
   for (const fieldName of featuresFieldNames) {
     featuresField = fieldMap.get(fieldName);
-    if (featuresField) {
-      foundFieldName = fieldName;
-      break;
-    }
+    if (featuresField) break;
   }
 
   // If no specific field found, try searching for fields containing "feature" or "trait"
   if (!featuresField) {
-    const candidateFields = [];
     for (const [fieldName, field] of fieldMap.entries()) {
       const lowerName = fieldName.toLowerCase();
       if (
         (lowerName.includes('feature') || lowerName.includes('trait')) &&
         !lowerName.includes('personality')
       ) {
-        candidateFields.push(fieldName);
-        if (!featuresField) {
-          featuresField = field;
-          foundFieldName = fieldName;
-        }
+        featuresField = field;
+        break;
       }
     }
-    if (candidateFields.length > 0) {
-    }
-  } else {
   }
 
   const featTraitsField = fieldMap.get('Feat+Traits');
@@ -1108,7 +1079,6 @@ export const fillCharacterSheetAndSave = async (
         console.warn(`   - "${fieldName}"`);
       }
     }
-  } else {
   }
 
   // Size every filled field to its own box. Done in one pass at the end so it

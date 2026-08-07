@@ -1,7 +1,7 @@
 // Custom hook for auto-populating subclass spells and required cantrips
 
 import { useEffect, useRef } from 'react';
-import { extractSubclassSpells, getRequiredCantrips } from '../utils/spellHelpers';
+import { extractSubclassSpells } from '../utils/spellHelpers';
 
 // Hook to auto-populate subclass spells when subclass or level changes
 export const useAutoSpells = (character, setCharacter, fetchSubclassDetails) => {
@@ -19,9 +19,7 @@ export const useAutoSpells = (character, setCharacter, fetchSubclassDetails) => 
       return;
     }
 
-    const classChanged = prevClassRef.current !== character.class;
     const subclassChanged = prevSubclassRef.current !== character.subclass;
-    const levelChanged = prevLevelRef.current !== character.level;
 
     prevClassRef.current = character.class;
     prevSubclassRef.current = character.subclass;

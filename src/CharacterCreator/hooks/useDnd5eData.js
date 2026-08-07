@@ -115,7 +115,9 @@ export function useDnd5eData() {
           break;
         case 'weapons':
           fetchAllWeaponDetails()
-            .then((res) => setSection('weapons', { weapons: res.map(transformWeapon).filter(Boolean) }))
+            .then((res) =>
+              setSection('weapons', { weapons: res.map(transformWeapon).filter(Boolean) })
+            )
             .catch(fail);
           break;
         case 'armor':

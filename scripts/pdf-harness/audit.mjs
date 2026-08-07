@@ -261,7 +261,11 @@ export async function auditSpellPlacement(pdfBytes, expectedSpells) {
       // Cantrips are always available and have no box on the sheet, so only a
       // row that actually has one can be wrong.
       const box = checkboxes.find(
-        (c) => c.page === slot.page && Math.abs(c.y - slot.y) < 6 && slot.x - c.x > 0 && slot.x - c.x < 40
+        (c) =>
+          c.page === slot.page &&
+          Math.abs(c.y - slot.y) < 6 &&
+          slot.x - c.x > 0 &&
+          slot.x - c.x < 40
       );
       if (!box || index === 0) continue;
       const shouldBeChecked = preparedNames.has(slot.text);

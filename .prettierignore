@@ -1,0 +1,9 @@
+dist/
+node_modules/
+package-lock.json
+playwright-llm-cache/
+playwright-report/
+test-results/
+scripts/.app-profile/
+scripts/pdf-harness/out/
+scripts/_tmp-*.mjs

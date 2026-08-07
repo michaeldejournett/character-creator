@@ -68,16 +68,29 @@ async function waitForAPIData(page) {
 
 // Select elements in BasicInfoSection are not labelled via for/id so we match
 // by their placeholder option text.
-const classSelect = (page) => page.locator('select').filter({ has: page.locator('option[value=""]', { hasText: 'Select Class' }) });
-const raceSelect = (page) => page.locator('select').filter({ has: page.locator('option[value=""]', { hasText: 'Select Race' }) });
-const backgroundSelect = (page) => page.locator('select').filter({ has: page.locator('option[value=""]', { hasText: 'Select Background' }) });
-const levelInput = (page) => page.locator('.form-row .form-group').filter({ hasText: /^Level:/ }).locator('input[type="number"]');
+const classSelect = (page) =>
+  page
+    .locator('select')
+    .filter({ has: page.locator('option[value=""]', { hasText: 'Select Class' }) });
+const raceSelect = (page) =>
+  page
+    .locator('select')
+    .filter({ has: page.locator('option[value=""]', { hasText: 'Select Race' }) });
+const backgroundSelect = (page) =>
+  page
+    .locator('select')
+    .filter({ has: page.locator('option[value=""]', { hasText: 'Select Background' }) });
+const levelInput = (page) =>
+  page
+    .locator('.form-row .form-group')
+    .filter({ hasText: /^Level:/ })
+    .locator('input[type="number"]');
 
 test.describe('initial load', () => {
   test('renders the app title', async ({ page }) => {
     await mockAPIs(page);
     await gotoApp(page);
-    await expect(page.getByText("D&D Character Creator")).toBeVisible();
+    await expect(page.getByText('D&D Character Creator')).toBeVisible();
   });
 
   test('shows Download PDF and AI Summaries buttons', async ({ page }) => {
@@ -156,7 +169,14 @@ test.describe('ability scores', () => {
   });
 
   test('shows all six ability scores', async ({ page }) => {
-    for (const stat of ['Strength', 'Dexterity', 'Constitution', 'Intelligence', 'Wisdom', 'Charisma']) {
+    for (const stat of [
+      'Strength',
+      'Dexterity',
+      'Constitution',
+      'Intelligence',
+      'Wisdom',
+      'Charisma',
+    ]) {
       await expect(page.locator('.stat-name', { hasText: stat }).first()).toBeVisible();
     }
   });

@@ -1,15 +1,14 @@
 // Spell Selector Component for D&D 5e Character Creator
 
-import React, { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import {
   getAvailableSpells,
   getSpellsKnownLimit,
   getSpellsPreparedLimit,
   getCantripsKnownLimit,
   getRequiredCantrips,
-  canAccessSpellLevel,
 } from '../utils/spellHelpers';
-import { getModifier, getProficiencyBonus } from '../utils/calculations';
+import { getModifier } from '../utils/calculations';
 import { PREPARED_CASTERS, KNOWN_CASTERS } from '../data/constants';
 
 const SpellSelector = ({ character, allSpells, onSpellsChange }) => {
@@ -263,8 +262,8 @@ const SpellSelector = ({ character, allSpells, onSpellsChange }) => {
             </strong>
             <p style={{ margin: '0.25rem 0 0 0', fontSize: '0.85em', color: '#666' }}>
               You can prepare a number of spells equal to your {character.class} level + your
-              spellcasting ability modifier. Subclass spells are always prepared and don't count
-              toward this limit.
+              spellcasting ability modifier. Subclass spells are always prepared and don&apos;t
+              count toward this limit.
             </p>
           </div>
         )}

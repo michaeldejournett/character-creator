@@ -146,7 +146,6 @@ export function transformEquipmentItem(apiEquipment) {
   // Extract cost/quantity if available
   const cost = apiEquipment.cost || {};
   const quantity = cost.quantity || 1;
-  const costUnit = cost.unit || '';
 
   return {
     id: apiEquipment.index || apiEquipment.item?.index || '',
@@ -745,11 +744,7 @@ export function extractSubclassFeatures(apiSubclass, level = 1) {
         })
         .filter((f) => level >= f.level); // Filter by character level
     } else {
-      // No markdown headers - treat entire desc as a single feature
-      // Try to extract feature name from start of text
-      const lines = descText.split('\n').filter((line) => line.trim());
-      const firstLine = lines[0] || '';
-
+      // No markdown headers - treat the entire desc as a single feature
       return [
         {
           name: apiSubclass.name || 'Subclass Features',

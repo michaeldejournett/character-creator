@@ -1,5 +1,13 @@
-import React, { useState, useMemo, useCallback, useEffect } from 'react';
-import { FaDice, FaUser, FaShieldAlt, FaMagic, FaArrowLeft, FaDownload } from 'react-icons/fa';
+import { useState, useMemo, useEffect, useRef } from 'react';
+import {
+  FaDice,
+  FaMagic,
+  FaArrowLeft,
+  FaDownload,
+  FaSave,
+  FaUpload,
+  FaFileAlt,
+} from 'react-icons/fa';
 import './CharacterCreator.css';
 
 // API hook import
@@ -27,40 +35,17 @@ import {
   calculateAC,
   getSpellSlots,
 } from './utils/calculations';
-import {
-  hasArmorProficiency,
-  hasShieldProficiency,
-  meetsStrengthRequirement,
-  getStrengthRequirement,
-  getAvailableArmors,
-  hasWeaponProficiency,
-  getAutomaticProficiencies,
-  getAvailableSkills,
-  getSkillChoicesAllowed,
-  countSelectedSkills,
-  canToggleSkill,
-  canToggleSavingThrow,
-} from './utils/proficiencies';
-import {
-  getWeaponAbilityMod,
-  calculateAttackBonus,
-  calculateDamage,
-  createEmptyWeapon,
-} from './utils/weaponHelpers';
-import {
-  getClassStartingEquipment,
-  getBackgroundStartingEquipment,
-  createEmptyEquipmentItem,
-} from './utils/equipmentHelpers';
+import { calculateAttackBonus, calculateDamage } from './utils/weaponHelpers';
+import { createEmptyEquipmentItem } from './utils/equipmentHelpers';
 import { generatePDF as generatePDFExport } from './utils/pdfExport';
 import {
   meetsFeatPrerequisites,
-  getAvailableFeats,
   getASIOpportunities,
   canSelectFeat,
   getFeatUnavailableReason,
 } from './utils/featHelpers';
 // Hook imports
+import { useCharacter } from './hooks/useCharacter';
 import { useAutoEquipment } from './hooks/useAutoEquipment';
 import { useAutoProficiencies } from './hooks/useAutoProficiencies';
 import { useAutoFeatures } from './hooks/useAutoFeatures';
@@ -97,96 +82,38 @@ const CharacterCreator = () => {
     (section) => sectionErrors[section]
   );
 
-  const [character, setCharacter] = useState({
-    name: '',
-    race: '',
-    class: '',
-    subclass: '',
-    level: 1,
-    stats: {
-      strength: 10,
-      dexterity: 10,
-      constitution: 10,
-      intelligence: 10,
-      wisdom: 10,
-      charisma: 10,
-    },
-    background: '',
-    equipment: [], // Array of equipment items: { id: '', name: '', quantity: 1, source: 'class' | 'background' | 'custom', custom: false }
-    spells: [], // Array of spell objects: { id, name, level, school, prepared, source: 'class' | 'subclass' | 'custom', alwaysPrepared }
-    skillProficiencies: {
-      Athletics: false,
-      Acrobatics: false,
-      SleightofHand: false,
-      Stealth: false,
-      Arcana: false,
-      History: false,
-      Investigation: false,
-      Nature: false,
-      Religion: false,
-      Animal: false,
-      Insight: false,
-      Medicine: false,
-      Perception: false,
-      Survival: false,
-      Deception: false,
-      Intimidation: false,
-      Performance: false,
-      Persuasion: false,
-    },
-    savingThrowProficiencies: {
-      Strength: false,
-      Dexterity: false,
-      Constitution: false,
-      Intelligence: false,
-      Wisdom: false,
-      Charisma: false,
-    },
-    // Combat stats
-    hp: {
-      max: 0,
-      current: 0,
-      temp: 0,
-    },
-    hpRolls: [], // Per-level HP rolls: [{ level, roll, conMod, total }]
-    ac: 10,
-    speed: 30,
-    armor: '',
-    shield: false,
-    // Weapons (dynamic array)
-    weapons: [],
-    // Currency
-    currency: {
-      cp: 0,
-      sp: 0,
-      ep: 0,
-      gp: 0,
-      pp: 0,
-    },
-    // Personality
-    personalityTraits: '',
-    ideals: '',
-    bonds: '',
-    flaws: '',
-    // Physical characteristics
-    age: '',
-    height: '',
-    weight: '',
-    eyes: '',
-    skin: '',
-    hair: '',
-    // Other
-    alignment: '',
-    languages: '',
-    featuresAndTraits: '', // Manual/custom traits and features
-    raceTraits: [], // Auto-populated from race: [{ name, description, level }]
-    classFeatures: [], // Auto-populated from class: [{ name, description, level }]
-    subclassFeatures: [], // Auto-populated from subclass: [{ name, description, level }]
-    feats: [], // Array of feat objects: { id, name, description, prerequisites: { race, classFeatures, abilities } }
-    backstory: '',
-    xp: 0,
-    inspiration: false,
-  });
+  const {
+    character,
+    setCharacter,
+    updateField,
+    resetCharacter,
+    exportCharacter,
+    importCharacter,
+    wasRestored,
+  } = useCharacter();
+
+  const importInputRef = useRef(null);
+  const [importError, setImportError] = useState('');
+
+  const handleImportFile = async (event) => {
+    const file = event.target.files?.[0];
+    // Reset the input so picking the same file twice still fires a change.
+    event.target.value = '';
+    if (!file) return;
+    try {
+      importCharacter(await file.text());
+      setImportError('');
+    } catch (error) {
+      setImportError(error.message);
+    }
+  };
+
+  const handleReset = () => {
+    if (window.confirm('Start a new character? This clears the sheet saved in this browser.')) {
+      resetCharacter();
+      setImportError('');
+    }
+  };
 
   // Get data from API or use defaults - memoized to prevent recreation on every render
   // MUST be declared FIRST - before any functions that use them (hasArmorProficiency, calculateAttackBonus, etc.)
@@ -271,68 +198,9 @@ const CharacterCreator = () => {
     loadSubclasses();
   }, [character.class, getClassSubclasses, setCharacter]);
 
-  // Calculate AC based on armor and DEX modifier - memoized
-  const currentAC = useMemo(() => {
-    // Monks have Unarmored Defense: 10 + DEX modifier + WIS modifier (when unarmored)
-    if (
-      character.class === 'Monk' &&
-      (!character.armor || character.armor === '' || character.armor === 'None')
-    ) {
-      const dexMod = getModifier(character.stats.dexterity);
-      const wisMod = getModifier(character.stats.wisdom);
-      return 10 + dexMod + wisMod;
-    }
-
-    // Barbarians have Unarmored Defense: 10 + DEX modifier + CON modifier (when unarmored)
-    if (
-      character.class === 'Barbarian' &&
-      (!character.armor || character.armor === '' || character.armor === 'None')
-    ) {
-      const dexMod = getModifier(character.stats.dexterity);
-      const conMod = getModifier(character.stats.constitution);
-      return 10 + dexMod + conMod;
-    }
-
-    // Default unarmored AC
-    let baseAC = 10 + getModifier(character.stats.dexterity);
-
-    // If wearing armor, calculate based on armor type
-    if (character.armor && character.armor !== '' && character.armor !== 'None') {
-      const armorData = armors.find((a) => a.value === character.armor);
-      if (armorData && armorData.value.includes('(')) {
-        const armorMatch = armorData.value.match(/\((\d+)\)/);
-        if (armorMatch) {
-          const armorAC = parseInt(armorMatch[1]);
-          if (armorData.type === 'heavy') {
-            // Heavy armor - no DEX modifier
-            baseAC = armorAC;
-          } else if (armorData.type === 'medium') {
-            // Medium armor - max +2 DEX modifier
-            const dexMod = Math.min(getModifier(character.stats.dexterity), 2);
-            baseAC = armorAC + dexMod;
-          } else if (armorData.type === 'light') {
-            // Light armor - full DEX modifier
-            baseAC = armorAC + getModifier(character.stats.dexterity);
-          }
-        }
-      }
-    }
-
-    // Shield adds +2 AC (in addition to armor)
-    if (character.shield) {
-      baseAC = baseAC + 2;
-    }
-
-    return baseAC;
-  }, [
-    character.class,
-    character.armor,
-    character.shield,
-    character.stats.dexterity,
-    character.stats.wisdom,
-    character.stats.constitution,
-    armors,
-  ]);
+  // AC is derived by the tested helper in utils/calculations rather than
+  // recomputed here, so the rules only ever live in one place.
+  const currentAC = useMemo(() => calculateAC(character, armors), [character, armors]);
 
   const rollStats = () => {
     const newStats = {};
@@ -342,7 +210,7 @@ const CharacterCreator = () => {
       rolls.sort((a, b) => b - a);
       newStats[stat] = rolls[0] + rolls[1] + rolls[2];
     });
-    setCharacter((prev) => ({ ...prev, stats: newStats }));
+    updateField('stats', newStats);
   };
 
   // Note: getModifier, getModifierString, getProficiencyBonus, and getSpellSlots
@@ -379,7 +247,16 @@ const CharacterCreator = () => {
     return (
       <div className="character-creator">
         <div className="creator-container loading-screen" role="status" aria-live="polite">
-          <svg className="loading-die" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <svg
+            className="loading-die"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
             <path d="M12 2l8.5 5v10L12 22l-8.5-5V7L12 2z" />
             <path d="M12 2v7.5M3.5 7L12 9.5 20.5 7M12 22v-8M12 14l-8.5-4M12 14l8.5-4" />
           </svg>
@@ -408,15 +285,24 @@ const CharacterCreator = () => {
     return (
       <div className="character-creator">
         <div className="creator-container loading-screen" role="alert">
-          <svg className="loading-die error-die" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <svg
+            className="loading-die error-die"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
             <path d="M12 2l8.5 5v10L12 22l-8.5-5V7L12 2z" />
             <path d="M12 2v7.5M3.5 7L12 9.5 20.5 7M12 22v-8M12 14l-8.5-4M12 14l8.5-4" />
           </svg>
           <h2>The dice betrayed us</h2>
           <p className="loading-note">
-            Couldn&apos;t load {failedCoreSections.join(', ')} from the D&amp;D 5e APIs. The
-            public APIs may be down, or your connection may have dropped. Nothing is lost —
-            retry when you&apos;re ready.
+            Couldn&apos;t load {failedCoreSections.join(', ')} from the D&amp;D 5e APIs. The public
+            APIs may be down, or your connection may have dropped. Nothing is lost — retry when
+            you&apos;re ready.
           </p>
           <button type="button" className="download-button" onClick={retryFailedSections}>
             Retry loading
@@ -430,10 +316,44 @@ const CharacterCreator = () => {
     <div className="character-creator">
       <div className="creator-container">
         <div className="creator-header">
-          <a href="https://michaeldejournett.github.io/playground" className="back-to-playground-btn">
+          <a
+            href="https://michaeldejournett.github.io/playground"
+            className="back-to-playground-btn"
+          >
             <FaArrowLeft /> Back to Playground
           </a>
           <div className="header-buttons">
+            <button
+              type="button"
+              className="sheet-file-button"
+              onClick={handleReset}
+              title="Clear the sheet and start over"
+            >
+              <FaFileAlt /> New
+            </button>
+            <button
+              type="button"
+              className="sheet-file-button"
+              onClick={() => importInputRef.current?.click()}
+              title="Load a character from a .json file"
+            >
+              <FaUpload /> Import
+            </button>
+            <button
+              type="button"
+              className="sheet-file-button"
+              onClick={exportCharacter}
+              title="Save this character to a .json file"
+            >
+              <FaSave /> Export
+            </button>
+            <input
+              ref={importInputRef}
+              type="file"
+              accept="application/json,.json"
+              onChange={handleImportFile}
+              hidden
+            />
             <button
               className="download-button"
               onClick={() => setShowLLMSettings(true)}
@@ -453,6 +373,16 @@ const CharacterCreator = () => {
             D&D Character Creator
           </h1>
           <p className="creator-subtitle">Create and customize your Dungeons & Dragons character</p>
+          <p className="autosave-note" role="status">
+            {wasRestored
+              ? 'Picked up where you left off — this sheet saves itself in this browser.'
+              : 'This sheet saves itself in this browser. Export to keep a copy.'}
+          </p>
+          {importError && (
+            <p className="import-error" role="alert">
+              {importError}
+            </p>
+          )}
         </div>
 
         <div className="creator-content">
@@ -505,7 +435,7 @@ const CharacterCreator = () => {
                 <label>Alignment:</label>
                 <select
                   value={character.alignment}
-                  onChange={(e) => setCharacter((prev) => ({ ...prev, alignment: e.target.value }))}
+                  onChange={(e) => updateField('alignment', e.target.value)}
                 >
                   {alignments.map((align) => (
                     <option key={align} value={align}>
@@ -520,9 +450,7 @@ const CharacterCreator = () => {
                   placeholder="Describe your character's personality traits..."
                   rows="3"
                   value={character.personalityTraits}
-                  onChange={(e) =>
-                    setCharacter((prev) => ({ ...prev, personalityTraits: e.target.value }))
-                  }
+                  onChange={(e) => updateField('personalityTraits', e.target.value)}
                 />
               </div>
               <div className="form-group">
@@ -531,7 +459,7 @@ const CharacterCreator = () => {
                   placeholder="What are your character's ideals?"
                   rows="2"
                   value={character.ideals}
-                  onChange={(e) => setCharacter((prev) => ({ ...prev, ideals: e.target.value }))}
+                  onChange={(e) => updateField('ideals', e.target.value)}
                 />
               </div>
               <div className="form-group">
@@ -540,7 +468,7 @@ const CharacterCreator = () => {
                   placeholder="What connections does your character have?"
                   rows="2"
                   value={character.bonds}
-                  onChange={(e) => setCharacter((prev) => ({ ...prev, bonds: e.target.value }))}
+                  onChange={(e) => updateField('bonds', e.target.value)}
                 />
               </div>
               <div className="form-group">
@@ -549,7 +477,7 @@ const CharacterCreator = () => {
                   placeholder="What are your character's flaws or weaknesses?"
                   rows="2"
                   value={character.flaws}
-                  onChange={(e) => setCharacter((prev) => ({ ...prev, flaws: e.target.value }))}
+                  onChange={(e) => updateField('flaws', e.target.value)}
                 />
               </div>
               <div className="form-group">
@@ -558,7 +486,7 @@ const CharacterCreator = () => {
                   placeholder="List languages and tool proficiencies..."
                   rows="2"
                   value={character.languages}
-                  onChange={(e) => setCharacter((prev) => ({ ...prev, languages: e.target.value }))}
+                  onChange={(e) => updateField('languages', e.target.value)}
                 />
               </div>
               <div className="form-group">
@@ -587,7 +515,11 @@ const CharacterCreator = () => {
                     {character.raceTraits.filter(Boolean).map((trait, index) => (
                       <div key={trait?.index ?? index} style={{ marginBottom: '0.5rem' }}>
                         <strong style={{ color: '#111827' }}>{trait?.name ?? 'Trait'}</strong>
-                        <FeatureDescription name={trait?.name ?? 'Trait'} text={trait?.description} character={character} />
+                        <FeatureDescription
+                          name={trait?.name ?? 'Trait'}
+                          text={trait?.description}
+                          character={character}
+                        />
                       </div>
                     ))}
                   </div>
@@ -623,7 +555,11 @@ const CharacterCreator = () => {
                             (Level {feature.level})
                           </span>
                         )}
-                        <FeatureDescription name={feature.name} text={feature.description} character={character} />
+                        <FeatureDescription
+                          name={feature.name}
+                          text={feature.description}
+                          character={character}
+                        />
                       </div>
                     ))}
                   </div>
@@ -659,7 +595,11 @@ const CharacterCreator = () => {
                             (Level {feature.level})
                           </span>
                         )}
-                        <FeatureDescription name={feature.name} text={feature.description} character={character} />
+                        <FeatureDescription
+                          name={feature.name}
+                          text={feature.description}
+                          character={character}
+                        />
                       </div>
                     ))}
                   </div>
@@ -688,7 +628,11 @@ const CharacterCreator = () => {
                     {character.feats.map((feat, index) => (
                       <div key={index} style={{ marginBottom: '0.5rem' }}>
                         <strong style={{ color: '#111827' }}>{feat.name}</strong>
-                        <FeatureDescription name={feat.name} text={feat.description} character={character} />
+                        <FeatureDescription
+                          name={feat.name}
+                          text={feat.description}
+                          character={character}
+                        />
                       </div>
                     ))}
                   </div>
@@ -711,9 +655,7 @@ const CharacterCreator = () => {
                     placeholder="Additional features, feats, homebrew traits, or custom notes..."
                     rows="3"
                     value={character.featuresAndTraits}
-                    onChange={(e) =>
-                      setCharacter((prev) => ({ ...prev, featuresAndTraits: e.target.value }))
-                    }
+                    onChange={(e) => updateField('featuresAndTraits', e.target.value)}
                   />
                 </div>
               </div>
@@ -723,7 +665,7 @@ const CharacterCreator = () => {
                   placeholder="Your character's backstory..."
                   rows="4"
                   value={character.backstory}
-                  onChange={(e) => setCharacter((prev) => ({ ...prev, backstory: e.target.value }))}
+                  onChange={(e) => updateField('backstory', e.target.value)}
                 />
               </div>
             </div>
@@ -813,9 +755,7 @@ const CharacterCreator = () => {
                     type="number"
                     min="0"
                     value={character.xp || ''}
-                    onChange={(e) =>
-                      setCharacter((prev) => ({ ...prev, xp: parseInt(e.target.value) || 0 }))
-                    }
+                    onChange={(e) => updateField('xp', parseInt(e.target.value) || 0)}
                   />
                 </div>
                 <div className="form-group">
@@ -823,9 +763,7 @@ const CharacterCreator = () => {
                     <input
                       type="checkbox"
                       checked={character.inspiration}
-                      onChange={(e) =>
-                        setCharacter((prev) => ({ ...prev, inspiration: e.target.checked }))
-                      }
+                      onChange={(e) => updateField('inspiration', e.target.checked)}
                     />{' '}
                     Has Inspiration
                   </label>
@@ -899,7 +837,7 @@ const CharacterCreator = () => {
                           <h5 style={{ marginBottom: '0.5rem', color: '#3b82f6' }}>
                             Class Equipment
                           </h5>
-                          {classEquipment.map((item, index) => {
+                          {classEquipment.map((item) => {
                             const actualIndex = character.equipment.findIndex((eq) => eq === item);
                             return (
                               <div
@@ -947,7 +885,7 @@ const CharacterCreator = () => {
                                     const newEquipment = character.equipment.filter(
                                       (_, i) => i !== actualIndex
                                     );
-                                    setCharacter((prev) => ({ ...prev, equipment: newEquipment }));
+                                    updateField('equipment', newEquipment);
                                   }}
                                   style={{
                                     padding: '0.25rem 0.5rem',
@@ -972,7 +910,7 @@ const CharacterCreator = () => {
                           <h5 style={{ marginBottom: '0.5rem', color: '#10b981' }}>
                             Background Equipment
                           </h5>
-                          {backgroundEquipment.map((item, index) => {
+                          {backgroundEquipment.map((item) => {
                             const actualIndex = character.equipment.findIndex((eq) => eq === item);
                             return (
                               <div
@@ -1020,7 +958,7 @@ const CharacterCreator = () => {
                                     const newEquipment = character.equipment.filter(
                                       (_, i) => i !== actualIndex
                                     );
-                                    setCharacter((prev) => ({ ...prev, equipment: newEquipment }));
+                                    updateField('equipment', newEquipment);
                                   }}
                                   style={{
                                     padding: '0.25rem 0.5rem',
@@ -1045,7 +983,7 @@ const CharacterCreator = () => {
                           <h5 style={{ marginBottom: '0.5rem', color: '#8b5cf6' }}>
                             Custom Equipment
                           </h5>
-                          {customEquipment.map((item, index) => {
+                          {customEquipment.map((item) => {
                             const actualIndex = character.equipment.findIndex((eq) => eq === item);
                             return (
                               <div
@@ -1250,7 +1188,7 @@ const CharacterCreator = () => {
                           <button
                             onClick={() => {
                               const newFeats = character.feats.filter((_, i) => i !== index);
-                              setCharacter((prev) => ({ ...prev, feats: newFeats }));
+                              updateField('feats', newFeats);
                             }}
                             style={{
                               padding: '0.25rem 0.5rem',
@@ -1266,7 +1204,11 @@ const CharacterCreator = () => {
                             Remove
                           </button>
                         </div>
-                        <FeatureDescription name={feat.name} text={feat.description} character={character} />
+                        <FeatureDescription
+                          name={feat.name}
+                          text={feat.description}
+                          character={character}
+                        />
                       </div>
                     ))}
                   </div>
@@ -1330,7 +1272,9 @@ const CharacterCreator = () => {
                 <span className="preview-derived-label">HP Max</span>
               </div>
               <div className="preview-derived-stat">
-                <span className="preview-derived-value">+{getProficiencyBonus(character.level)}</span>
+                <span className="preview-derived-value">
+                  +{getProficiencyBonus(character.level)}
+                </span>
                 <span className="preview-derived-label">Prof.</span>
               </div>
               <div className="preview-derived-stat">

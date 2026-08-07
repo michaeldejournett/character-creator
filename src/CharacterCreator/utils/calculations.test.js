@@ -71,7 +71,7 @@ describe('calculations', () => {
 
     it('returns 10 + DEX for unarmored character', () => {
       const char = { stats: { dexterity: 14 }, armor: '', shield: false };
-      expect(calculateAC(char, armors, {})).toBe(12); // 10 + 2 DEX
+      expect(calculateAC(char, armors)).toBe(12); // 10 + 2 DEX
     });
 
     it('uses Monk unarmored defense when Monk with no armor', () => {
@@ -81,7 +81,7 @@ describe('calculations', () => {
         armor: '',
         shield: false,
       };
-      expect(calculateAC(char, armors, {})).toBe(15); // 10 + 2 DEX + 3 WIS
+      expect(calculateAC(char, armors)).toBe(15); // 10 + 2 DEX + 3 WIS
     });
 
     it('uses Barbarian unarmored defense when Barbarian with no armor', () => {
@@ -91,12 +91,12 @@ describe('calculations', () => {
         armor: '',
         shield: false,
       };
-      expect(calculateAC(char, armors, {})).toBe(15); // 10 + 2 DEX + 3 CON
+      expect(calculateAC(char, armors)).toBe(15); // 10 + 2 DEX + 3 CON
     });
 
     it('adds +2 for shield', () => {
       const char = { stats: { dexterity: 10 }, armor: '', shield: true };
-      expect(calculateAC(char, armors, {})).toBe(12); // 10 + 2 shield
+      expect(calculateAC(char, armors)).toBe(12); // 10 + 2 shield
     });
 
     it('calculates heavy armor AC without DEX', () => {
@@ -109,7 +109,7 @@ describe('calculations', () => {
         ...armors,
         { value: 'Chain Mail (16)', type: 'heavy', label: 'Chain Mail (16)' },
       ];
-      expect(calculateAC(char, armorsWithType, {})).toBe(16);
+      expect(calculateAC(char, armorsWithType)).toBe(16);
     });
 
     it('caps DEX at +2 for medium armor', () => {
@@ -122,7 +122,7 @@ describe('calculations', () => {
         ...armors,
         { value: 'Breastplate (14)', type: 'medium', label: 'Breastplate (14)' },
       ];
-      expect(calculateAC(char, armorsWithType, {})).toBe(16); // 14 + 2 (capped)
+      expect(calculateAC(char, armorsWithType)).toBe(16); // 14 + 2 (capped)
     });
   });
 

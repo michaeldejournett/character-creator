@@ -195,7 +195,7 @@ describe('proficiencies', () => {
         background: '',
       };
       const auto = getAutomaticProficiencies(char, classProficiencies, backgroundProficiencies);
-      const result = countSelectedSkills(char, auto, classProficiencies);
+      const result = countSelectedSkills(char, auto);
       expect(result).toBeGreaterThanOrEqual(0);
     });
   });

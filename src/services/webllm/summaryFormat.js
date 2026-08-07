@@ -19,7 +19,10 @@ function bulletKey(line) {
  * repeats are removed so a doubled "• •" does not survive into the output.
  */
 function stripBulletMarkers(line) {
-  return line.replace(/^(?:[-*•]\s+)+/, '').replace(/^[-*•]$/, '').trim();
+  return line
+    .replace(/^(?:[-*•]\s+)+/, '')
+    .replace(/^[-*•]$/, '')
+    .trim();
 }
 
 /**

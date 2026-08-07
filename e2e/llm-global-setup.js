@@ -10,12 +10,14 @@ export default async function globalSetup() {
   try {
     execSync(
       `powershell -Command "` +
-      `Get-WmiObject Win32_Process | ` +
-      `Where-Object { $_.CommandLine -like '*playwright-llm-cache*' -and $_.Name -eq 'chrome.exe' } | ` +
-      `ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"`,
+        `Get-WmiObject Win32_Process | ` +
+        `Where-Object { $_.CommandLine -like '*playwright-llm-cache*' -and $_.Name -eq 'chrome.exe' } | ` +
+        `ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"`,
       { stdio: 'ignore' }
     );
-  } catch { /* ignore */ }
+  } catch {
+    /* ignore */
+  }
 
   await new Promise((r) => setTimeout(r, 2000));
 
@@ -25,6 +27,10 @@ export default async function globalSetup() {
     path.join(CACHE_DIR, 'SingletonSocket'),
     path.join(CACHE_DIR, 'Default', 'LOCK'),
   ]) {
-    try { fs.unlinkSync(f); } catch { /* fine */ }
+    try {
+      fs.unlinkSync(f);
+    } catch {
+      /* fine */
+    }
   }
 }

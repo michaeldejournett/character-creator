@@ -1,4 +1,8 @@
-import { CreateMLCEngine } from '@mlc-ai/web-llm';
+// @mlc-ai/web-llm is ~6MB of the built bundle and is only needed once a user
+// actually turns summaries on. It is imported inside getEngine() instead of at
+// module scope so visitors who never enable the feature never download it.
+// Everything else in this module (capability checks, model list, listeners) is
+// synchronous and stays in the main chunk.
 
 export class WebLLMUnavailableError extends Error {
   constructor() {
@@ -43,13 +47,21 @@ export function onModelReady(fn) {
 
 function emitProgress(report) {
   for (const fn of _progressListeners) {
-    try { fn(report); } catch (_) { /* ignore */ }
+    try {
+      fn(report);
+    } catch (_) {
+      /* ignore */
+    }
   }
 }
 
 function emitModelReady() {
   for (const fn of _readyListeners) {
-    try { fn(); } catch (_) { /* ignore */ }
+    try {
+      fn();
+    } catch (_) {
+      /* ignore */
+    }
   }
 }
 
@@ -69,7 +81,10 @@ export async function getEngine(modelKey = '3b') {
   if (_loading) {
     await new Promise((resolve) => {
       const off = onProgress((r) => {
-        if (r.progress >= 1) { off(); resolve(); }
+        if (r.progress >= 1) {
+          off();
+          resolve();
+        }
       });
     });
     if (_engine && _modelId === modelId && !_failed) return _engine;
@@ -79,6 +94,7 @@ export async function getEngine(modelKey = '3b') {
   _failed = false;
   _engine = null;
   try {
+    const { CreateMLCEngine } = await import('@mlc-ai/web-llm');
     _engine = await CreateMLCEngine(modelId, {
       initProgressCallback: (report) => emitProgress(report),
     });
@@ -97,7 +113,11 @@ export async function getEngine(modelKey = '3b') {
 
 export async function unloadEngine() {
   if (_engine) {
-    try { await _engine.unload(); } catch (_) { /* ignore */ }
+    try {
+      await _engine.unload();
+    } catch (_) {
+      /* ignore */
+    }
   }
   _engine = null;
   _modelId = null;

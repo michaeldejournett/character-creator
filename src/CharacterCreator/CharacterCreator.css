@@ -1,6 +1,6 @@
 .character-creator {
   min-height: 100vh;
-  background: #FDFBF7;
+  background: #fdfbf7;
   padding: 40px 20px;
 }
 
@@ -18,16 +18,26 @@
 .loading-die {
   width: 64px;
   height: 64px;
-  color: #D00000;
+  color: #d00000;
   animation: loading-die-spin 2.4s ease-in-out infinite;
 }
 
 @keyframes loading-die-spin {
-  0% { transform: rotate(0deg); }
-  25% { transform: rotate(90deg); }
-  50% { transform: rotate(180deg); }
-  75% { transform: rotate(270deg); }
-  100% { transform: rotate(360deg); }
+  0% {
+    transform: rotate(0deg);
+  }
+  25% {
+    transform: rotate(90deg);
+  }
+  50% {
+    transform: rotate(180deg);
+  }
+  75% {
+    transform: rotate(270deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
 }
 
 .loading-screen h2 {
@@ -50,7 +60,9 @@
   font-size: 0.95rem;
 }
 
-.loading-step.done { color: #1d7a3d; }
+.loading-step.done {
+  color: #1d7a3d;
+}
 
 .loading-step .step-dot {
   width: 10px;
@@ -92,10 +104,14 @@
 }
 
 @keyframes inline-spin {
-  to { transform: rotate(360deg); }
+  to {
+    transform: rotate(360deg);
+  }
 }
 
-.inline-error { color: #b02a2a; }
+.inline-error {
+  color: #b02a2a;
+}
 
 .inline-retry-btn {
   padding: 0.35rem 0.9rem;
@@ -108,7 +124,9 @@
   cursor: pointer;
 }
 
-.inline-retry-btn:hover { background: rgba(208, 0, 0, 0.08); }
+.inline-retry-btn:hover {
+  background: rgba(208, 0, 0, 0.08);
+}
 
 .error-die {
   color: #8a8a8a;
@@ -117,8 +135,12 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .loading-die { animation: none; }
-  .inline-spinner { animation-duration: 2s; }
+  .loading-die {
+    animation: none;
+  }
+  .inline-spinner {
+    animation-duration: 2s;
+  }
 }
 
 .creator-container {
@@ -140,7 +162,7 @@
   align-items: center;
   gap: 0.5rem;
   padding: 0.75rem 1.5rem;
-  background: linear-gradient(135deg, #D00000 0%, #B80000 100%);
+  background: linear-gradient(135deg, #d00000 0%, #b80000 100%);
   color: white;
   text-decoration: none;
   border-radius: 8px;
@@ -169,7 +191,7 @@
   align-items: center;
   gap: 0.5rem;
   padding: 0.75rem 1.5rem;
-  background: linear-gradient(135deg, #D00000 0%, #B80000 100%);
+  background: linear-gradient(135deg, #d00000 0%, #b80000 100%);
   color: white;
   border: none;
   border-radius: 8px;
@@ -183,6 +205,29 @@
 .download-button:hover {
   transform: translateY(-2px);
   box-shadow: 0 6px 20px rgba(208, 0, 0, 0.6);
+}
+
+/* New / Import / Export sit beside the primary actions but read as secondary,
+   so the red Download PDF button stays the obvious one. */
+.sheet-file-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.6rem 1rem;
+  background: #fff;
+  color: #444;
+  border: 1px solid #d5d5d5;
+  border-radius: 8px;
+  font-weight: 600;
+  font-size: 0.9rem;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.sheet-file-button:hover {
+  border-color: #b80000;
+  color: #b80000;
+  transform: translateY(-1px);
 }
 
 .creator-title {
@@ -201,6 +246,21 @@
   color: #666;
   max-width: 600px;
   margin: 0 auto;
+}
+
+.autosave-note {
+  font-size: 0.85rem;
+  color: #888;
+  text-align: center;
+  margin: 0.75rem auto 0;
+}
+
+.import-error {
+  font-size: 0.9rem;
+  color: #b80000;
+  text-align: center;
+  margin: 0.5rem auto 0;
+  font-weight: 600;
 }
 
 .creator-content {
@@ -264,7 +324,7 @@
 .form-group select:focus,
 .form-group textarea:focus {
   outline: none;
-  border-color: #D00000;
+  border-color: #d00000;
 }
 
 .form-row {
@@ -274,7 +334,7 @@
 }
 
 .roll-button {
-  background: linear-gradient(135deg, #D00000 0%, #B80000 100%);
+  background: linear-gradient(135deg, #d00000 0%, #b80000 100%);
   color: white;
   border: none;
   padding: 0.5rem 1rem;
@@ -311,7 +371,7 @@
 }
 
 .stat-item:hover {
-  border-color: #D00000;
+  border-color: #d00000;
   transform: translateY(-2px);
 }
 
@@ -331,7 +391,7 @@
 }
 
 .stat-button {
-  background: #D00000;
+  background: #d00000;
   color: white;
   border: none;
   width: 28px;
@@ -349,7 +409,7 @@
 }
 
 .stat-button:hover:not(:disabled) {
-  background: #B80000;
+  background: #b80000;
   transform: scale(1.1);
 }
 
@@ -362,7 +422,7 @@
 .stat-value {
   font-size: 1.5rem;
   font-weight: 700;
-  color: #D00000;
+  color: #d00000;
   min-width: 30px;
   text-align: center;
 }
@@ -390,7 +450,7 @@
 .skill-group-title {
   font-size: 1rem;
   font-weight: 600;
-  color: #D00000;
+  color: #d00000;
   margin-bottom: 0.75rem;
   border-bottom: 1px solid rgba(208, 0, 0, 0.2);
   padding-bottom: 0.5rem;
@@ -411,11 +471,11 @@
   background-color: rgba(208, 0, 0, 0.1);
 }
 
-.skill-checkbox input[type="checkbox"] {
+.skill-checkbox input[type='checkbox'] {
   width: 18px;
   height: 18px;
   cursor: pointer;
-  accent-color: #D00000;
+  accent-color: #d00000;
 }
 
 .skill-checkbox.disabled {
@@ -427,7 +487,7 @@
   background-color: transparent;
 }
 
-.skill-checkbox input[type="checkbox"]:disabled {
+.skill-checkbox input[type='checkbox']:disabled {
   cursor: not-allowed;
   opacity: 0.5;
 }
@@ -445,7 +505,7 @@
 
 .skill-modifier {
   font-weight: 600;
-  color: #D00000;
+  color: #d00000;
   min-width: 40px;
   text-align: right;
   font-size: 0.95rem;
@@ -453,7 +513,7 @@
 
 .proficiency-badge {
   margin-left: auto;
-  background: linear-gradient(135deg, #D00000 0%, #B80000 100%);
+  background: linear-gradient(135deg, #d00000 0%, #b80000 100%);
   color: white;
   padding: 0.25rem 0.75rem;
   border-radius: 6px;
@@ -466,7 +526,7 @@
   padding: 0.75rem;
   background: rgba(208, 0, 0, 0.05);
   border-radius: 6px;
-  border-left: 3px solid #D00000;
+  border-left: 3px solid #d00000;
 }
 
 .skill-choice-info {

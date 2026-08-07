@@ -1,4 +1,3 @@
-import React from 'react';
 import { FaShieldAlt } from 'react-icons/fa';
 import { getModifier, getProficiencyBonus } from '../utils/calculations';
 import {
@@ -26,7 +25,7 @@ const SkillsSection = ({ character, setCharacter }) => {
         {character.class && (
           <div className="proficiency-info">
             <div className="skill-choice-info">
-              Skill Choices: {countSelectedSkills(character, auto, classProficiencies)} /{' '}
+              Skill Choices: {countSelectedSkills(character, auto)} /{' '}
               {getSkillChoicesAllowed(character.class, classProficiencies)} remaining
               {auto.skills.length > 0 && (
                 <span className="auto-proficiencies">
@@ -36,7 +35,7 @@ const SkillsSection = ({ character, setCharacter }) => {
                 </span>
               )}
             </div>
-            {countSelectedSkills(character, auto, classProficiencies) >=
+            {countSelectedSkills(character, auto) >=
               getSkillChoicesAllowed(character.class, classProficiencies) && (
               <div className="info-warning">
                 Maximum skill proficiencies reached. Uncheck a skill to choose another.

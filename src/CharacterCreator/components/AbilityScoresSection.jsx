@@ -1,4 +1,3 @@
-import React from 'react';
 import { FaShieldAlt, FaDice } from 'react-icons/fa';
 import { getModifierString } from '../utils/calculations';
 

@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import { useMemo } from 'react';
 import { FaShieldAlt, FaDice } from 'react-icons/fa';
 import {
   hasArmorProficiency,
@@ -319,7 +319,9 @@ const CombatStatsSection = ({ character, setCharacter, armors, currentAC }) => {
                 Hit Die: d{hitDie}
                 {conMod !== 0 && (
                   <span style={{ color: '#6b7280', fontWeight: 400 }}>
-                    {' '}(CON {conMod >= 0 ? '+' : ''}{conMod} per level)
+                    {' '}
+                    (CON {conMod >= 0 ? '+' : ''}
+                    {conMod} per level)
                   </span>
                 )}
               </span>
@@ -368,8 +370,8 @@ const CombatStatsSection = ({ character, setCharacter, armors, currentAC }) => {
                 ))}
                 {rolledLevels < level && (
                   <span style={{ color: '#9ca3af' }}>
-                    +{' '}
-                    {level - rolledLevels} level{level - rolledLevels !== 1 ? 's' : ''} not yet rolled
+                    + {level - rolledLevels} level{level - rolledLevels !== 1 ? 's' : ''} not yet
+                    rolled
                   </span>
                 )}
               </div>

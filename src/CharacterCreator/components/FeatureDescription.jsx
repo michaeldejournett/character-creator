@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import { useState, useMemo } from 'react';
 import { useLLMSummary } from '../hooks/useLLMSummary';
 import { getProficiencyBonus, getModifier } from '../utils/calculations';
 
@@ -57,18 +57,22 @@ export default function FeatureDescription({ name, text, style, character }) {
           {showOriginal ? 'Show summary' : 'Show original'}
         </button>
       )}
-      {STATUS_LABEL[status] && (
-        <span style={statusTag}>{STATUS_LABEL[status]}</span>
-      )}
+      {STATUS_LABEL[status] && <span style={statusTag}>{STATUS_LABEL[status]}</span>}
     </div>
   );
 }
 
 const toggleBtn = {
-  background: 'none', border: 'none', color: '#6b7280',
-  fontSize: '0.75em', cursor: 'pointer', padding: '0 0 0 2px',
+  background: 'none',
+  border: 'none',
+  color: '#6b7280',
+  fontSize: '0.75em',
+  cursor: 'pointer',
+  padding: '0 0 0 2px',
   textDecoration: 'underline',
 };
 const statusTag = {
-  fontSize: '0.7em', color: '#9ca3af', marginLeft: 4,
+  fontSize: '0.7em',
+  color: '#9ca3af',
+  marginLeft: 4,
 };

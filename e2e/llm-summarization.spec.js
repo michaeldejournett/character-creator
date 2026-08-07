@@ -17,10 +17,14 @@ const LLM_CACHE_DIR = path.resolve(process.cwd(), 'playwright-llm-cache');
 const BASE_URL = 'http://localhost:5173/character-creator/';
 
 const classSelect = (page) =>
-  page.locator('select').filter({ has: page.locator('option[value=""]', { hasText: 'Select Class' }) });
+  page
+    .locator('select')
+    .filter({ has: page.locator('option[value=""]', { hasText: 'Select Class' }) });
 
 const raceSelect = (page) =>
-  page.locator('select').filter({ has: page.locator('option[value=""]', { hasText: 'Select Race' }) });
+  page
+    .locator('select')
+    .filter({ has: page.locator('option[value=""]', { hasText: 'Select Race' }) });
 
 /** Wait for the class dropdown to be populated from the API. */
 async function waitForClassOptions(page) {

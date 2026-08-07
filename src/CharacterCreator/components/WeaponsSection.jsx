@@ -1,4 +1,3 @@
-import React from 'react';
 import { FaShieldAlt } from 'react-icons/fa';
 import {
   createEmptyWeapon,
@@ -7,7 +6,7 @@ import {
   calculateDamage,
 } from '../utils/weaponHelpers';
 import { hasWeaponProficiency } from '../utils/proficiencies';
-import { getModifier, getProficiencyBonus } from '../utils/calculations';
+import { getProficiencyBonus } from '../utils/calculations';
 import { classWeaponProficiencies, specificWeaponProficiencies } from '../data/classData';
 
 const WeaponsSection = ({ character, setCharacter, weaponsData }) => {
@@ -81,7 +80,7 @@ const WeaponsSection = ({ character, setCharacter, weaponsData }) => {
         )}
         {character.weapons.length === 0 && (
           <div className="info-text" style={{ marginTop: '1rem', fontStyle: 'italic' }}>
-            No weapons added yet. Click "Add Weapon" to get started. (Maximum 3 weapons)
+            No weapons added yet. Click &quot;Add Weapon&quot; to get started. (Maximum 3 weapons)
           </div>
         )}
         {character.weapons.length >= 3 && (
@@ -99,7 +98,12 @@ const WeaponsSection = ({ character, setCharacter, weaponsData }) => {
               : null;
           const effectiveWeapon = weaponData || weapon;
           const isProficient = character.class
-            ? hasWeaponProficiency(effectiveWeapon, character.class, classWeaponProficiencies, specificWeaponProficiencies)
+            ? hasWeaponProficiency(
+                effectiveWeapon,
+                character.class,
+                classWeaponProficiencies,
+                specificWeaponProficiencies
+              )
             : false;
           const attackBonus = calculateAttackBonus(effectiveWeapon, character);
           const damage = calculateDamage(effectiveWeapon, character);

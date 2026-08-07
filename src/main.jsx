@@ -1,10 +1,10 @@
-import React from 'react'
-import ReactDOM from 'react-dom/client'
-import CharacterCreator from './CharacterCreator/index.jsx'
-import './index.css'
+import React from 'react';
+import ReactDOM from 'react-dom/client';
+import CharacterCreator from './CharacterCreator/index.jsx';
+import './index.css';
 
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
     <CharacterCreator />
-  </React.StrictMode>,
-)
+  </React.StrictMode>
+);

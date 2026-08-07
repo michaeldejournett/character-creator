@@ -1,13 +1,8 @@
 // D&D 5e Proficiency Utilities
-
-import {
-  classArmorProficiencies,
-  classProficiencies,
-  classWeaponProficiencies,
-  specificWeaponProficiencies,
-} from '../data/classData.js';
-import { backgroundProficiencies } from '../data/backgroundData.js';
-import { armors } from '../data/armorData.js';
+//
+// Every function here takes its reference data (class/background proficiency
+// tables, armor list) as an argument rather than importing it, so callers can
+// pass API-sourced data instead of the static fallbacks in ../data.
 
 // Check if character has armor proficiency
 export const hasArmorProficiency = (armorValue, className, classArmorProficiencies, armors) => {
@@ -141,7 +136,7 @@ export const getSkillChoicesAllowed = (className, classProficiencies) => {
 };
 
 // Count selected skill proficiencies (excluding automatic ones)
-export const countSelectedSkills = (character, autoProficiencies, classProficiencies) => {
+export const countSelectedSkills = (character, autoProficiencies) => {
   const selected = Object.entries(character.skillProficiencies).filter(([skill, selected]) => {
     // Count if selected AND not automatic
     return selected && !autoProficiencies.skills.includes(skill);
@@ -169,7 +164,7 @@ export const canToggleSkill = (skillName, character, autoProficiencies, classPro
 
   // If not selected, can only check if under the limit
   const choicesAllowed = getSkillChoicesAllowed(character.class, classProficiencies);
-  const selected = countSelectedSkills(character, autoProficiencies, classProficiencies);
+  const selected = countSelectedSkills(character, autoProficiencies);
   return selected < choicesAllowed;
 };
 

@@ -28,14 +28,7 @@ const ALL_SKILLS = [
   'Persuasion',
 ];
 
-const ABILITIES = [
-  'Strength',
-  'Dexterity',
-  'Constitution',
-  'Intelligence',
-  'Wisdom',
-  'Charisma',
-];
+const ABILITIES = ['Strength', 'Dexterity', 'Constitution', 'Intelligence', 'Wisdom', 'Charisma'];
 
 function skills(proficient = []) {
   return Object.fromEntries(ALL_SKILLS.map((s) => [s, proficient.includes(s)]));
@@ -162,7 +155,8 @@ const SRD_ROGUE_FEATURES = [
   {
     name: 'Slippery Mind',
     level: 15,
-    description: 'By 15th level, you have acquired greater mental strength. You gain proficiency in Wisdom saving throws.',
+    description:
+      'By 15th level, you have acquired greater mental strength. You gain proficiency in Wisdom saving throws.',
   },
   {
     name: 'Elusive',
@@ -390,8 +384,13 @@ const overflow = baseCharacter({
   personalityTraits:
     'I use polysyllabic words that convey the impression of great erudition. '.repeat(8),
   ideals: 'Knowledge. The path to power and self-improvement is through knowledge. '.repeat(8),
-  bonds: 'I have an ancient text that holds terrible secrets that must not fall into the wrong hands. '.repeat(6),
-  flaws: 'I speak without really thinking through my words, invariably insulting others. '.repeat(8),
+  bonds:
+    'I have an ancient text that holds terrible secrets that must not fall into the wrong hands. '.repeat(
+      6
+    ),
+  flaws: 'I speak without really thinking through my words, invariably insulting others. '.repeat(
+    8
+  ),
 });
 
 /** Robustness: an untouched character should still export without throwing. */

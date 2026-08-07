@@ -22,7 +22,13 @@ const SYSTEM_PROMPT =
  * @param {string} [characterContext] - optional character stat context line
  * @returns {Promise<string>} bullet-point summary
  */
-export async function summarizeMechanically(featureName, text, modelKey = '3b', signal, characterContext) {
+export async function summarizeMechanically(
+  featureName,
+  text,
+  modelKey = '3b',
+  signal,
+  characterContext
+) {
   const engine = await getEngine(modelKey);
   if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
 

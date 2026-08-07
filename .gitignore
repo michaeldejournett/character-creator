@@ -6,3 +6,8 @@ playwright-llm-cache/
 test-results/
 playwright-report/
 scripts/pdf-harness/out/
+
+# Throwaway drivers and the persistent browser profile they launch. The profile
+# is ~30MB of Chromium state and must never end up in a commit.
+scripts/_tmp-*.mjs
+scripts/.app-profile/

@@ -4,7 +4,6 @@
  */
 
 const MIN_CHARS_TO_SUMMARIZE = 50;
-const MAX_WORDS_INPUT = 450;
 
 /**
  * The SRD and Open5e spell trait headings several different ways
@@ -52,7 +51,10 @@ export function stripMarkdown(text) {
  */
 export function dropLeadingNameRestatement(name, description) {
   const body = stripMarkdown(description);
-  const plainName = stripMarkdown(name).replace(/\s+/g, ' ').replace(/[.:]+$/, '').trim();
+  const plainName = stripMarkdown(name)
+    .replace(/\s+/g, ' ')
+    .replace(/[.:]+$/, '')
+    .trim();
   if (!plainName || !body) return body;
 
   const escaped = plainName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -75,7 +77,10 @@ export function dedupeSentences(text) {
   for (const sentence of sentences) {
     const trimmed = sentence.trim();
     if (!trimmed) continue;
-    const key = trimmed.toLowerCase().replace(/\s+/g, ' ').replace(/[^a-z0-9 ]/g, '');
+    const key = trimmed
+      .toLowerCase()
+      .replace(/\s+/g, ' ')
+      .replace(/[^a-z0-9 ]/g, '');
     if (key && seen.has(key)) continue;
     if (key) seen.add(key);
     kept.push(trimmed);
@@ -98,103 +103,6 @@ export function composeFeatureLine(feature, { includeLevel = false } = {}) {
 
   const body = dedupeSentences(dropLeadingNameRestatement(name, feature.description || ''));
   return body ? `${line}: ${body}` : line;
-}
-
-
-/**
- * Split D&D text into chunks, preferring trait boundaries (***Trait Name.***).
- * Each trait is a complete unit; long traits are split by sentences.
- * @param {string} text
- * @param {number} maxWordsPerChunk
- * @returns {string[]}
- */
-function splitIntoChunks(text, maxWordsPerChunk = MAX_WORDS_INPUT) {
-  if (!text || typeof text !== 'string') return [];
-  const trimmed = normalizeTraitHeadings(text).trim();
-  if (!trimmed) return [];
-
-  // D&D format: ***Trait A.*** desc A. ***Trait B.*** desc B. -> chunk each trait
-  const traitRegex = /\*\*\*([^*]+)\*\*\*([^*]*?)(?=\*\*\*[^*]+\*\*\*|$)/gs;
-  const traitMatches = trimmed.matchAll(traitRegex);
-  const traitBlocks = [];
-  for (const m of traitMatches) {
-    const name = m[1]?.trim() || '';
-    const desc = (m[2] || '').trim();
-    const block = name ? `***${name}*** ${desc}`.trim() : desc;
-    if (block) traitBlocks.push(block);
-  }
-
-  if (traitBlocks.length >= 1) {
-    const firstStar = trimmed.indexOf('***');
-    if (firstStar > 0) {
-      const preamble = trimmed.slice(0, firstStar).trim();
-      if (preamble) traitBlocks[0] = preamble + ' ' + (traitBlocks[0] || '').trim();
-    }
-    const chunks = [];
-    for (const block of traitBlocks) {
-      const wordCount = block.split(/\s+/).filter(Boolean).length;
-      if (wordCount <= maxWordsPerChunk) {
-        chunks.push(block);
-      } else {
-        chunks.push(...splitIntoSentenceChunks(block, maxWordsPerChunk));
-      }
-    }
-    return chunks.filter(Boolean);
-  }
-
-  return splitIntoSentenceChunks(trimmed, maxWordsPerChunk);
-}
-
-/**
- * Split text into chunks at sentence boundaries, each chunk up to ~maxWords words.
- * @param {string} text
- * @param {number} maxWordsPerChunk
- * @returns {string[]}
- */
-function splitIntoSentenceChunks(text, maxWordsPerChunk = MAX_WORDS_INPUT) {
-  if (!text || typeof text !== 'string') return [];
-  const trimmed = text.trim();
-  if (!trimmed) return [];
-
-  const sentences = trimmed.split(/(?<=[.!?])\s+/).filter(Boolean);
-  if (sentences.length === 0) return [trimmed];
-
-  const chunks = [];
-  let currentChunk = [];
-  let currentWordCount = 0;
-
-  for (const sent of sentences) {
-    const words = sent.trim().split(/\s+/).filter(Boolean);
-    const sentWordCount = words.length;
-
-    if (sentWordCount > maxWordsPerChunk) {
-      if (currentChunk.length > 0) {
-        chunks.push(currentChunk.join(' '));
-        currentChunk = [];
-        currentWordCount = 0;
-      }
-      const wordChunks = words.reduce((acc, w, i) => {
-        if (i % maxWordsPerChunk === 0) acc.push([]);
-        acc[acc.length - 1].push(w);
-        return acc;
-      }, []);
-      chunks.push(...wordChunks.map((wc) => wc.join(' ')));
-      continue;
-    }
-
-    if (currentWordCount + sentWordCount > maxWordsPerChunk && currentChunk.length > 0) {
-      chunks.push(currentChunk.join(' '));
-      currentChunk = [];
-      currentWordCount = 0;
-    }
-    currentChunk.push(sent.trim());
-    currentWordCount += sentWordCount;
-  }
-
-  if (currentChunk.length > 0) {
-    chunks.push(currentChunk.join(' '));
-  }
-  return chunks;
 }
 
 /**

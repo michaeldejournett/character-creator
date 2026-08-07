@@ -37,7 +37,10 @@ describe('stripMarkdown', () => {
 describe('dropLeadingNameRestatement', () => {
   it('drops a heading that repeats the feature name', () => {
     expect(
-      dropLeadingNameRestatement('Dwarven Resilience', '**_Dwarven Resilience._** You have advantage.')
+      dropLeadingNameRestatement(
+        'Dwarven Resilience',
+        '**_Dwarven Resilience._** You have advantage.'
+      )
     ).toBe('You have advantage.');
   });
 
@@ -79,7 +82,10 @@ describe('composeFeatureLine', () => {
 
   it('includes the level when asked', () => {
     expect(
-      composeFeatureLine({ name: 'Extra Attack', description: 'Attack twice.', level: 5 }, { includeLevel: true })
+      composeFeatureLine(
+        { name: 'Extra Attack', description: 'Attack twice.', level: 5 },
+        { includeLevel: true }
+      )
     ).toBe('Extra Attack (Level 5): Attack twice.');
   });
 

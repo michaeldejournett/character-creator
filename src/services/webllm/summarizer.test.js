@@ -90,9 +90,9 @@ describe('cleanSummary', () => {
   });
 
   it('keeps prose the model returned without bullet characters', () => {
-    expect(cleanSummary('You can see in dim light within 60 feet as if it were bright light.')).toBe(
-      '• You can see in dim light within 60 feet as if it were bright light.'
-    );
+    expect(
+      cleanSummary('You can see in dim light within 60 feet as if it were bright light.')
+    ).toBe('• You can see in dim light within 60 feet as if it were bright light.');
   });
 
   it('keeps a repeated word that is part of distinct clauses', () => {
@@ -106,7 +106,9 @@ describe('cleanSummary', () => {
   });
 
   it('is idempotent, so cleaning a cached summary again is a no-op', () => {
-    const once = cleanSummary('• Deals 2d6 fire damage.\n• Deals 2d6 fire damage.\n• Range 30 feet.');
+    const once = cleanSummary(
+      '• Deals 2d6 fire damage.\n• Deals 2d6 fire damage.\n• Range 30 feet.'
+    );
     expect(cleanSummary(once)).toBe(once);
   });
 

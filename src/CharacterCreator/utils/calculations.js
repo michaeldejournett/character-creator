@@ -17,8 +17,11 @@ export const getProficiencyBonus = (level) => {
   return Math.floor((level - 1) / 4) + 2;
 };
 
-// Calculate AC based on armor and DEX modifier
-export const calculateAC = (character, armors, classArmorProficiencies) => {
+// Calculate AC based on armor and DEX modifier.
+// Proficiency is deliberately not an input: in 5e, wearing armor you lack
+// proficiency with does not change AC, it imposes disadvantage. CombatStatsSection
+// surfaces that separately when the character selects such armor.
+export const calculateAC = (character, armors) => {
   // Monks have Unarmored Defense: 10 + DEX modifier + WIS modifier (when unarmored)
   if (
     character.class === 'Monk' &&
